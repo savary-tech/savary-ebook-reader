@@ -1,0 +1,164 @@
+﻿using System.Text.Json;
+
+namespace SavaryEBookReader.Services;
+
+/// <summary>Which way to move within the current chapter.</summary>
+public enum PageMove
+{
+    Next,    // one page forward
+    Prev,    // one page back
+    First,   // first page of the chapter
+    Last,    // last page of the chapter
+    Anchor,  // the page holding the #anchor in the URL (or the first page if none)
+    Snap     // stay on the current page, re-aligned (after a resize or font change)
+}
+
+/// <summary>
+/// Where we are inside the current chapter.
+/// Page is 0-based. Moved = false means the move would have gone past
+/// the start/end of the chapter, so the caller should change chapter.
+/// </summary>
+public sealed record PageState(int Page, int Pages, bool Moved);
+
+/// <summary>
+/// Lays each chapter out like an open book: two columns per screen,
+/// turned sideways one screen at a time.
+///
+/// The trick: give &lt;body&gt; a fixed height (the window) and 2 columns.
+/// Text that doesn't fit spills into extra columns to the right, so the
+/// chapter becomes a long horizontal strip. Turning a page = scrolling
+/// sideways by exactly one window width.
+/// </summary>
+public static class PageLayout
+{
+    /// <summary>Space between the text and the left/right window edges.</summary>
+    private const int SideMargin = 48;
+
+    /// <summary>Space above and below the text.</summary>
+    private const int TopBottomMargin = 40;
+
+    /// <summary>Windows narrower than this show one page instead of two.</summary>
+    private const int SinglePageBelow = 900;
+
+    /// <summary>
+    /// The layout CSS. Appended after the theme CSS by ThemeManager.
+    /// spineColor = color of the soft shadow down the middle of the spread.
+    /// </summary>
+    public static string Css(string spineColor) => $$"""
+        html {
+            height: 100vh !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: hidden !important;
+        }
+
+        body {
+            height: 100vh !important;
+            width: auto !important;
+            max-width: none !important;
+            margin: 0 !important;
+            padding: {{TopBottomMargin}}px {{SideMargin}}px !important;
+            box-sizing: border-box !important;
+
+            column-count: 2 !important;
+            column-gap: {{SideMargin * 2}}px !important;
+            column-fill: auto !important;
+
+            background: transparent !important;
+            line-height: 1.6;
+        }
+
+        /* Pictures must fit inside one column and one page. */
+        img, svg, video {
+            max-width: 100% !important;
+            max-height: calc(100vh - {{TopBottomMargin * 2}}px) !important;
+            object-fit: contain;
+            break-inside: avoid;
+        }
+
+        /* Don't leave a heading alone at the bottom of a column. */
+        h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+
+        /* Narrow window: one page at a time. */
+        @media (max-width: {{SinglePageBelow}}px) {
+            body { column-count: 1 !important; }
+        }
+
+        /* Wide window: soft shadow down the middle, like a book's fold.
+           "fixed" keeps it in the middle of the window while pages scroll. */
+        @media (min-width: {{SinglePageBelow + 1}}px) {
+            html {
+                background-image: linear-gradient(to right,
+                    transparent 47%, {{spineColor}} 50%, transparent 53%) !important;
+                background-attachment: fixed !important;
+            }
+        }
+        """;
+
+    /// <summary>
+    /// Runs once per page load. Turns justified text into left-aligned text,
+    /// and leaves centered or right-aligned text alone.
+    /// (CSS can't say "only override justify", so this checks each element.)
+    /// </summary>
+    public const string PrepareScript = """
+        (function () {
+            if (!document.body) return;
+            var all = [document.body].concat(Array.prototype.slice.call(document.body.querySelectorAll('*')));
+            for (var i = 0; i < all.length; i++) {
+                if (getComputedStyle(all[i]).textAlign === 'justify')
+                    all[i].style.setProperty('text-align', 'left', 'important');
+            }
+        })();
+        """;
+
+    /// <summary>
+    /// Script that moves within the chapter and reports where we ended up,
+    /// as JSON: {"page":2,"pages":9,"moved":true}
+    /// </summary>
+    public static string MoveScript(PageMove move) => $$"""
+        (function (mode) {
+            var root = document.scrollingElement || document.documentElement;
+            var w = document.documentElement.clientWidth || 1;
+            var pages = Math.max(1, Math.ceil((root.scrollWidth - 2) / w));
+            var current = Math.min(pages - 1, Math.floor((root.scrollLeft + 2) / w));
+            var target = current;
+
+            if (mode === 'next') target = current + 1;
+            else if (mode === 'prev') target = current - 1;
+            else if (mode === 'first') target = 0;
+            else if (mode === 'last') target = pages - 1;
+            else if (mode === 'anchor') {
+                var id = decodeURIComponent(location.hash.slice(1));
+                var el = id ? document.getElementById(id) : null;
+                target = el
+                    ? Math.floor((el.getBoundingClientRect().left + root.scrollLeft + 2) / w)
+                    : 0;
+            }
+            // 'snap': target stays = current
+
+            var inRange = target >= 0 && target < pages;
+            if (!inRange) target = current;
+
+            root.scrollLeft = target * w;
+            return { page: target, pages: pages, moved: inRange && target !== current };
+        })('{{move.ToString().ToLowerInvariant()}}')
+        """;
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>
+    /// Reads the JSON that MoveScript returns. Null if the page
+    /// wasn't ready (e.g. mid-navigation).
+    /// </summary>
+    public static PageState? ParseState(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<PageState>(json, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
