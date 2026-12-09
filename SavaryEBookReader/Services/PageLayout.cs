@@ -110,6 +110,42 @@ public static class PageLayout
             }
         })();
         """;
+    /// <summary>
+    /// Runs once per page load. Catches the mouse wheel inside the page and
+    /// tells the app "next" or "prev" through WebView2's message channel
+    /// (window.chrome.webview.postMessage -> WebMessageReceived in C#).
+    ///
+    /// Touchpads and smooth-scrolling mice send a burst of wheel events for
+    /// one flick, so we turn ONE page per gesture, plus one more every 0.6 s
+    /// if you keep scrolling.
+    /// </summary>
+    public const string InputScript = """
+        (function () {
+            if (window.__savaryInput || !window.chrome || !window.chrome.webview) return;
+            window.__savaryInput = true;
+
+            var lastEvent = 0;   // time of the most recent wheel event
+            var lastTurn = 0;    // time we last turned a page
+
+            window.addEventListener('wheel', function (e) {
+                if (e.ctrlKey) return;      // Ctrl + wheel = zoom: leave it to the browser
+                e.preventDefault();
+
+                var now = Date.now();
+                var newGesture = now - lastEvent > 200;   // 200 ms of quiet = a new flick
+                lastEvent = now;
+
+                // Use whichever direction moved more (vertical wheel or sideways swipe).
+                var delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+                if (Math.abs(delta) < 2) return;          // ignore tiny jitters
+
+                if (!newGesture && now - lastTurn < 600) return;
+                lastTurn = now;
+
+                window.chrome.webview.postMessage(delta > 0 ? 'next' : 'prev');
+            }, { passive: false });
+        })();
+        """;
 
     /// <summary>
     /// Script that moves within the chapter and reports where we ended up,

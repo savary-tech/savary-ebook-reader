@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Win32;
@@ -13,12 +14,8 @@ namespace SavaryEBookReader;
 
 public partial class MainWindow : Window
 {
-    /// <summary>
-    /// Fake web address that WebView2 maps to the book's temp folder.
-    /// "https://book.example/OEBPS/ch1.xhtml" -> "%TEMP%\...\OEBPS\ch1.xhtml"
-    /// (.example is reserved, so it can never clash with a real website.)
-    /// </summary>
-    private const string BookHost = "book.example";
+    /// <summary>The fake address the book is served from (see BookServer).</summary>
+    private const string BookHost = BookServer.Host;
 
     private EpubBook? _book;      // the open book, or null
     private int _spineIndex = -1; // which chapter (spine item) is showing
@@ -32,6 +29,12 @@ public partial class MainWindow : Window
     /// </summary>
     private bool _openAtEnd;
 
+    /// <summary>
+    /// True while a new chapter is loading. Page turns are ignored until it's done,
+    /// so holding down an arrow key can't skip through several chapters at once.
+    /// </summary>
+    private bool _loadingChapter;
+
     /// <summary>Used to wait until resizing stops before re-aligning pages.</summary>
     private int _resizeCounter;
 
@@ -42,6 +45,9 @@ public partial class MainWindow : Window
         // Can't open a book until WebView2 is ready (see MainWindow_Loaded).
         OpenButton.IsEnabled = false;
         Loaded += MainWindow_Loaded;
+
+        // Arrow keys, Page Up/Down, Home/End.
+        PreviewKeyDown += Window_PreviewKeyDown;
 
         // Fill the font menu and highlight the current choice.
         FontList.ItemsSource = ThemeManager.Fonts;
@@ -83,14 +89,22 @@ public partial class MainWindow : Window
 
         CoreWebView2 core = Viewer.CoreWebView2;
 
-        // Books are documents, not web apps: no scripts, no browser status bar.
-        core.Settings.IsScriptEnabled = false;
+        // Scripts are ON so our wheel listener can run, but the book's own
+        // scripts are still blocked by the Content-Security-Policy header
+        // that BookServer adds to every file.
+        core.Settings.IsScriptEnabled = true;
+        core.Settings.IsWebMessageEnabled = true;
         core.Settings.IsStatusBarEnabled = false;
+
+        // Every request for https://book.example/... is answered by BookServer.
+        core.AddWebResourceRequestedFilter(BookServer.UrlFilter, CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += Core_WebResourceRequested;
 
         core.NavigationStarting += Core_NavigationStarting;
         core.NewWindowRequested += Core_NewWindowRequested;
         core.DOMContentLoaded += Core_DOMContentLoaded;
         core.SourceChanged += Core_SourceChanged;
+        core.WebMessageReceived += Core_WebMessageReceived;
         Viewer.NavigationCompleted += Viewer_NavigationCompleted;
         Viewer.SizeChanged += Viewer_SizeChanged;
 
@@ -108,6 +122,15 @@ public partial class MainWindow : Window
             EpubParser.Close(_book);
 
         base.OnClosed(e);
+    }
+
+    // =====================================================================
+    //  Serving the book
+    // =====================================================================
+
+    private void Core_WebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        e.Response = BookServer.Respond(Viewer.CoreWebView2.Environment, _book, e.Request.Uri);
     }
 
     // =====================================================================
@@ -135,14 +158,14 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Inserts the theme + font + layout CSS. With prepare = true (new page),
-    /// also un-justifies the text. Both go in ONE script, so they're
-    /// guaranteed to finish before any page-turn script that comes after.
+    /// also un-justifies the text and starts the wheel listener. All in ONE
+    /// script, so it's guaranteed to finish before any page-turn script.
     /// </summary>
     private Task<string?> StylePageAsync(bool prepare)
     {
         string script = ThemeManager.PageStyleScript();
         if (prepare)
-            script += "\n" + PageLayout.PrepareScript;
+            script += "\n" + PageLayout.PrepareScript + "\n" + PageLayout.InputScript;
 
         return RunScriptAsync(script);
     }
@@ -164,6 +187,32 @@ public partial class MainWindow : Window
             UpdateNavigationUi();
         }
         return state;
+    }
+
+    /// <summary>
+    /// Messages from the wheel listener in the page: "next" or "prev".
+    /// </summary>
+    private async void Core_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        // Only accept messages from the book's pages.
+        if (!Uri.TryCreate(e.Source, UriKind.Absolute, out Uri? source) ||
+            !source.Host.Equals(BookHost, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        string message;
+        try
+        {
+            message = e.TryGetWebMessageAsString();
+        }
+        catch (ArgumentException)
+        {
+            return; // not a plain string: not ours
+        }
+
+        if (message == "next")
+            await GoNextAsync();
+        else if (message == "prev")
+            await GoPrevAsync();
     }
 
     // =====================================================================
@@ -282,14 +331,8 @@ public partial class MainWindow : Window
 
     private void ShowBook(EpubBook book)
     {
-        CoreWebView2 core = Viewer.CoreWebView2;
-
-        if (_book is not null)
-            core.ClearVirtualHostNameToFolderMapping(BookHost);
-
-        core.SetVirtualHostNameToFolderMapping(
-            BookHost, book.ContentFolder, CoreWebView2HostResourceAccessKind.DenyCors);
-
+        // BookServer reads _book on every request, so switching books
+        // is just a matter of replacing it.
         _book = book;
         _spineIndex = -1;
         _page = 0;
@@ -310,24 +353,75 @@ public partial class MainWindow : Window
     //  Navigation
     // =====================================================================
 
+    private async void NextButton_Click(object sender, RoutedEventArgs e) => await GoNextAsync();
+
+    private async void PrevButton_Click(object sender, RoutedEventArgs e) => await GoPrevAsync();
+
     /// <summary>Next spread; at the end of a chapter, the next chapter.</summary>
-    private async void NextButton_Click(object sender, RoutedEventArgs e)
+    private async Task GoNextAsync()
     {
+        if (_loadingChapter)
+            return;
+
         PageState? state = await MovePageAsync(PageMove.Next);
 
-        if (state is null || !state.Moved)
+        if (state is { Moved: false })
             GoToSpine(_spineIndex + 1);
     }
 
     /// <summary>Previous spread; at the start of a chapter, the LAST page of the previous one.</summary>
-    private async void PrevButton_Click(object sender, RoutedEventArgs e)
+    private async Task GoPrevAsync()
     {
+        if (_loadingChapter)
+            return;
+
         PageState? state = await MovePageAsync(PageMove.Prev);
 
-        if ((state is null || !state.Moved) && _spineIndex > 0)
+        if (state is { Moved: false } && _spineIndex > 0)
         {
             _openAtEnd = true;
             GoToSpine(_spineIndex - 1);
+        }
+    }
+
+    /// <summary>
+    /// Keyboard paging. Works whether the focus is on the page or the toolbar
+    /// (WebView2 passes non-typing keys like arrows back to WPF).
+    /// </summary>
+    private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_book is null)
+            return;
+
+        // Let the table of contents and the font menu use the arrow keys themselves.
+        if (TocList.IsKeyboardFocusWithin || FontPopup.IsOpen)
+            return;
+
+        switch (e.Key)
+        {
+            case Key.Right:
+            case Key.Down:
+            case Key.PageDown:
+                e.Handled = true;
+                await GoNextAsync();
+                break;
+
+            case Key.Left:
+            case Key.Up:
+            case Key.PageUp:
+                e.Handled = true;
+                await GoPrevAsync();
+                break;
+
+            case Key.Home:
+                e.Handled = true;
+                await MovePageAsync(PageMove.First);
+                break;
+
+            case Key.End:
+                e.Handled = true;
+                await MovePageAsync(PageMove.Last);
+                break;
         }
     }
 
@@ -342,6 +436,7 @@ public partial class MainWindow : Window
         if (_book is null || index < 0 || index >= _book.Spine.Count)
             return;
 
+        _loadingChapter = true;
         Navigate(_book.Spine[index].Href);
     }
 
@@ -358,6 +453,8 @@ public partial class MainWindow : Window
     /// </summary>
     private async void Viewer_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        _loadingChapter = false;
+
         if (_book is null || Viewer.Source is null)
             return;
         if (!Viewer.Source.Host.Equals(BookHost, StringComparison.OrdinalIgnoreCase))
