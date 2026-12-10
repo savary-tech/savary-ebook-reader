@@ -45,6 +45,8 @@ public partial class MainWindow : Window
         // Can't open a book until WebView2 is ready (see MainWindow_Loaded).
         OpenButton.IsEnabled = false;
         Loaded += MainWindow_Loaded;
+        // The title bar can only be colored once the native window exists.
+        SourceInitialized += (_, _) => ApplyTitleBarColors();
 
         // Arrow keys, Page Up/Down, Home/End.
         PreviewKeyDown += Window_PreviewKeyDown;
@@ -239,6 +241,8 @@ public partial class MainWindow : Window
     /// </summary>
     private async void ApplyThemeToViewer()
     {
+        // The windows title bar of the app follows the selected theme
+        ApplyTitleBarColors();
         // Color shown before a page paints and behind pages with no background.
         // Setting it avoids a white flash in Dark mode.
         System.Windows.Media.Color bg = ThemeManager.Palette.PageBackground;
@@ -246,6 +250,19 @@ public partial class MainWindow : Window
 
         await StylePageAsync(prepare: false);
         await MovePageAsync(PageMove.Snap);
+    }
+
+    /// <summary>
+    /// Makes the title bar match the toolbar under it: same brown
+    /// background, same text color, and a brown (not gold) border.
+    /// </summary>
+    private void ApplyTitleBarColors()
+    {
+        ThemePalette p = ThemeManager.Palette;
+        TitleBar.Apply(this,
+            background: p.ChromeBackground,
+            text: p.ChromeForeground,
+            border: p.ChromeBackground);
     }
 
     /// <summary>Every new page gets styled as soon as its content has loaded.</summary>
