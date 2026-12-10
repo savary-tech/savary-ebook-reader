@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private const string BookHost = BookServer.Host;
 
     private EpubBook? _book;      // the open book, or null
+    private string? _bookPath;    // the .epub file it came from
     private int _spineIndex = -1; // which chapter (spine item) is showing
 
     private int _page;            // current page within the chapter (0-based)
@@ -30,6 +31,12 @@ public partial class MainWindow : Window
     private bool _openAtEnd;
 
     /// <summary>
+    /// Set when opening a book with a saved position: once its chapter
+    /// loads, go to this fraction of the chapter instead of the first page.
+    /// </summary>
+    private double? _restoreProgress;
+
+    /// <summary>
     /// True while a new chapter is loading. Page turns are ignored until it's done,
     /// so holding down an arrow key can't skip through several chapters at once.
     /// </summary>
@@ -40,11 +47,29 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        // Read the saved theme BEFORE building the window: the XAML's
+        // IsChecked="True" on the sun button switches to Light (and saves it)
+        // while the window is being built.
+        ReaderTheme savedTheme = SettingsStore.Current.Theme;
+
         InitializeComponent();
+
+        RestoreWindowSize();
+
+        // Now select the saved theme's button; its Checked event applies the theme.
+        RadioButton themeButton = savedTheme switch
+        {
+            ReaderTheme.Dark => DarkThemeButton,
+            ReaderTheme.Paper => PaperThemeButton,
+            _ => LightThemeButton,
+        };
+        themeButton.IsChecked = true;
 
         // Can't open a book until WebView2 is ready (see MainWindow_Loaded).
         OpenButton.IsEnabled = false;
+        RecentButton.IsEnabled = false;
         Loaded += MainWindow_Loaded;
+
         // The title bar can only be colored once the native window exists.
         SourceInitialized += (_, _) => ApplyTitleBarColors();
 
@@ -111,10 +136,18 @@ public partial class MainWindow : Window
         Viewer.SizeChanged += Viewer_SizeChanged;
 
         OpenButton.IsEnabled = true;
+        RecentButton.IsEnabled = true;
+
+        // Pick up where you left off: reopen the last book, if it's still there.
+        RecentBook? last = SettingsStore.Current.RecentBooks.FirstOrDefault();
+        if (last is not null && File.Exists(last.Path))
+            await OpenBookAsync(last.Path, quiet: true);
     }
 
     protected override void OnClosed(EventArgs e)
     {
+        SaveWindowSize();
+
         // ThemeManager is static and lives as long as the app;
         // unsubscribe so it doesn't keep calling a closed window.
         ThemeManager.ThemeChanged -= ApplyThemeToViewer;
@@ -124,6 +157,43 @@ public partial class MainWindow : Window
             EpubParser.Close(_book);
 
         base.OnClosed(e);
+    }
+
+    /// <summary>
+    /// Uses the saved window size, kept within the screen in case the
+    /// monitor got smaller since last time.
+    /// </summary>
+    private void RestoreWindowSize()
+    {
+        AppSettings s = SettingsStore.Current;
+        Rect screen = SystemParameters.WorkArea;
+
+        Width = Math.Min(Math.Max(s.WindowWidth, 640), screen.Width);
+        Height = Math.Min(Math.Max(s.WindowHeight, 480), screen.Height);
+
+        if (s.WindowMaximized)
+            WindowState = WindowState.Maximized;
+    }
+
+    /// <summary>
+    /// Saves the window size. When maximized, saves the size it will
+    /// return to when un-maximized (RestoreBounds), not the screen size.
+    /// </summary>
+    private void SaveWindowSize()
+    {
+        AppSettings s = SettingsStore.Current;
+        Rect bounds = WindowState == WindowState.Normal
+            ? new Rect(Left, Top, Width, Height)
+            : RestoreBounds;
+
+        if (!bounds.IsEmpty)
+        {
+            s.WindowWidth = bounds.Width;
+            s.WindowHeight = bounds.Height;
+        }
+        s.WindowMaximized = WindowState == WindowState.Maximized;
+
+        SettingsStore.Save();
     }
 
     // =====================================================================
@@ -173,11 +243,13 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Moves within the chapter, then updates the buttons and the label.
+    /// Moves within the chapter, updates the buttons and the label,
+    /// and saves the new reading position.
+    /// progress is only used by PageMove.Restore.
     /// </summary>
-    private async Task<PageState?> MovePageAsync(PageMove move)
+    private async Task<PageState?> MovePageAsync(PageMove move, double progress = 0)
     {
-        string? json = await RunScriptAsync(PageLayout.MoveScript(move));
+        string? json = await RunScriptAsync(PageLayout.MoveScript(move, progress));
         if (json is null)
             return null;
 
@@ -187,8 +259,21 @@ public partial class MainWindow : Window
             _page = state.Page;
             _pageCount = state.Pages;
             UpdateNavigationUi();
+            SaveReadingPosition();
         }
         return state;
+    }
+
+    /// <summary>
+    /// Saves "chapter + fraction of the chapter" for the open book.
+    /// page ÷ pages: page 3 of 10 -> 0.3.
+    /// </summary>
+    private void SaveReadingPosition()
+    {
+        if (_bookPath is null || _spineIndex < 0 || _pageCount <= 0)
+            return;
+
+        SettingsStore.SavePosition(_bookPath, _spineIndex, (double)_page / _pageCount);
     }
 
     /// <summary>
@@ -222,8 +307,8 @@ public partial class MainWindow : Window
     // =====================================================================
 
     /// <summary>
-    /// One handler for all three theme buttons: work out which was clicked.
-    /// Also runs once at startup, because Light has IsChecked="True" in the XAML.
+    /// One handler for all three theme buttons: work out which was clicked,
+    /// apply it, and remember it for next time.
     /// </summary>
     private void ThemeButton_Checked(object sender, RoutedEventArgs e)
     {
@@ -233,6 +318,9 @@ public partial class MainWindow : Window
                                          ReaderTheme.Light;
 
         ThemeManager.Apply(theme);
+
+        SettingsStore.Current.Theme = theme;
+        SettingsStore.Save();
     }
 
     /// <summary>
@@ -241,8 +329,9 @@ public partial class MainWindow : Window
     /// </summary>
     private async void ApplyThemeToViewer()
     {
-        // The windows title bar of the app follows the selected theme
+        // Title bar follows the theme too.
         ApplyTitleBarColors();
+
         // Color shown before a page paints and behind pages with no background.
         // Setting it avoids a white flash in Dark mode.
         System.Windows.Media.Color bg = ThemeManager.Palette.PageBackground;
@@ -298,9 +387,55 @@ public partial class MainWindow : Window
     private void FontList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (FontList.SelectedItem is FontChoice font && font != ThemeManager.CurrentFont)
+        {
             ThemeManager.SetFont(font); // raises ThemeChanged -> ApplyThemeToViewer -> page restyled
 
+            SettingsStore.Current.FontName = font.Name;
+            SettingsStore.Save();
+        }
+
         FontPopup.IsOpen = false;
+    }
+
+    // =====================================================================
+    //  Recent books
+    // =====================================================================
+
+    private void RecentButton_Click(object sender, RoutedEventArgs e)
+    {
+        // A fresh copy of the list each time, so titles and "% read" are up to date.
+        RecentList.ItemsSource = SettingsStore.Current.RecentBooks.ToList();
+
+        bool hasBooks = RecentList.Items.Count > 0;
+        RecentList.Visibility = hasBooks ? Visibility.Visible : Visibility.Collapsed;
+        RecentEmptyText.Visibility = hasBooks ? Visibility.Collapsed : Visibility.Visible;
+
+        RecentPopup.IsOpen = true;
+    }
+
+    /// <summary>Same trick as the font menu: ignore the button while its menu is open.</summary>
+    private void RecentPopup_Opened(object? sender, EventArgs e)
+    {
+        RecentButton.IsHitTestVisible = false;
+    }
+
+    private void RecentPopup_Closed(object? sender, EventArgs e)
+    {
+        RecentButton.IsHitTestVisible = true;
+    }
+
+    private async void RecentList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (RecentList.SelectedItem is not RecentBook entry)
+            return;
+
+        RecentPopup.IsOpen = false;
+
+        // Already reading this one? Nothing to do.
+        if (_bookPath is not null && SettingsStore.FindRecent(_bookPath) == entry)
+            return;
+
+        await OpenBookAsync(entry.Path);
     }
 
     // =====================================================================
@@ -314,39 +449,71 @@ public partial class MainWindow : Window
             Title = "Open EPUB",
             Filter = "EPUB books (*.epub)|*.epub|All files (*.*)|*.*"
         };
-        if (dialog.ShowDialog(this) != true)
+        if (dialog.ShowDialog(this) == true)
+            await OpenBookAsync(dialog.FileName);
+    }
+
+    /// <summary>
+    /// Opens a book from a file and shows it at its saved position (if any).
+    /// quiet = true (used at startup): no error pop-ups, and a missing file
+    /// stays in the Recent list (it might be on a drive that isn't plugged in).
+    /// </summary>
+    private async Task OpenBookAsync(string path, bool quiet = false)
+    {
+        if (!File.Exists(path))
+        {
+            if (!quiet)
+            {
+                MessageBox.Show(this,
+                    $"This book can't be found anymore:\n\n{path}\n\nIt has been removed from the Recent list.",
+                    "Open EPUB", MessageBoxButton.OK, MessageBoxImage.Warning);
+                SettingsStore.Forget(path);
+            }
             return;
+        }
 
         StatusText.Text = "Opening…";
         OpenButton.IsEnabled = false;
+        RecentButton.IsEnabled = false;
 
         EpubBook newBook;
         try
         {
             // Unzipping can take a moment: do it off the UI thread
             // so the window doesn't freeze.
-            newBook = await Task.Run(() => EpubParser.Open(dialog.FileName));
+            newBook = await Task.Run(() => EpubParser.Open(path));
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Couldn't open this book:\n\n{ex.Message}",
-                "Open EPUB", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (!quiet)
+            {
+                MessageBox.Show(this, $"Couldn't open this book:\n\n{ex.Message}",
+                    "Open EPUB", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
             StatusText.Text = _book is null ? "No book open" : DescribeBook(_book);
             return;
         }
         finally
         {
             OpenButton.IsEnabled = true;
+            RecentButton.IsEnabled = true;
         }
 
+        // Move it to the top of Recent and get its saved position.
+        RecentBook entry = SettingsStore.RememberOpened(path, newBook);
+
         EpubBook? oldBook = _book;
-        ShowBook(newBook);
+        _bookPath = path;
+        ShowBook(newBook, entry.SpineIndex, entry.ChapterProgress);
 
         if (oldBook is not null)
             EpubParser.Close(oldBook); // delete the previous book's temp folder
     }
 
-    private void ShowBook(EpubBook book)
+    /// <summary>
+    /// Displays a book, starting at the given chapter and fraction of it.
+    /// </summary>
+    private void ShowBook(EpubBook book, int spineIndex, double chapterProgress)
     {
         // BookServer reads _book on every request, so switching books
         // is just a matter of replacing it.
@@ -355,12 +522,13 @@ public partial class MainWindow : Window
         _page = 0;
         _pageCount = 0;
         _openAtEnd = false;
+        _restoreProgress = chapterProgress > 0 ? chapterProgress : null;
 
         Title = $"{book.Title} - Savary EBook Reader";
         StatusText.Text = DescribeBook(book);
         TocList.ItemsSource = book.Toc;
 
-        GoToSpine(0);
+        GoToSpine(Math.Clamp(spineIndex, 0, book.Spine.Count - 1));
     }
 
     private static string DescribeBook(EpubBook book) =>
@@ -410,8 +578,8 @@ public partial class MainWindow : Window
         if (_book is null)
             return;
 
-        // Let the table of contents and the font menu use the arrow keys themselves.
-        if (TocList.IsKeyboardFocusWithin || FontPopup.IsOpen)
+        // Let the table of contents and the menus use the arrow keys themselves.
+        if (TocList.IsKeyboardFocusWithin || FontPopup.IsOpen || RecentPopup.IsOpen)
             return;
 
         switch (e.Key)
@@ -465,8 +633,9 @@ public partial class MainWindow : Window
     /// <summary>
     /// Runs after every chapter load, however it happened (button, TOC, or
     /// a link inside the book). Works out which chapter is showing, then
-    /// turns to the right page: the last one (after "Previous"), the
-    /// one holding the #anchor (TOC entries), or the first.
+    /// turns to the right page: the last one (after "Previous"), a saved
+    /// position (just opened the book), the one holding the #anchor
+    /// (TOC entries), or the first.
     /// </summary>
     private async void Viewer_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
@@ -485,10 +654,20 @@ public partial class MainWindow : Window
         if (index >= 0)
             _spineIndex = index;
 
-        PageMove move = _openAtEnd ? PageMove.Last : PageMove.Anchor;
-        _openAtEnd = false;
-
-        await MovePageAsync(move);
+        if (_openAtEnd)
+        {
+            _openAtEnd = false;
+            await MovePageAsync(PageMove.Last);
+        }
+        else if (_restoreProgress is double progress)
+        {
+            _restoreProgress = null;
+            await MovePageAsync(PageMove.Restore, progress);
+        }
+        else
+        {
+            await MovePageAsync(PageMove.Anchor);
+        }
     }
 
     /// <summary>

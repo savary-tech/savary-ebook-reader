@@ -9,7 +9,7 @@
 ; =====================================================================
 
 #define MyAppName      "Savary EBook Reader"
-#define MyAppVersion   "0.2.0"
+#define MyAppVersion   "0.1.0"
 #define MyAppPublisher "Savary Tech"
 #define MyAppURL       "https://github.com/savary-tech/savary-ebook-reader"
 #define MyAppExeName   "SavaryEBookReader.exe"
@@ -50,9 +50,6 @@ OutputBaseFilename=SavaryEBookReader-Setup-{#MyAppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-
-; Icon of Setup.exe itself and of the installer wizard's window.
-SetupIconFile=..\SavaryEBookReader\Assets\Icon.ico
 
 ; How it appears in Settings -> Apps.
 UninstallDisplayName={#MyAppName}

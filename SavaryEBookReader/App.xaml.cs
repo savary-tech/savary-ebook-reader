@@ -12,6 +12,19 @@ public partial class App : Application
         base.OnStartup(e);
 
         DispatcherUnhandledException += App_DispatcherUnhandledException;
+
+        // Load settings first: everything below depends on them.
+        SettingsStore.Load();
+
+        // Create the theme brushes before MainWindow opens,
+        // so its DynamicResource references find them immediately.
+        ThemeManager.Apply(SettingsStore.Current.Theme);
+
+        // Saved font, or "Book's original" if the name isn't in the list anymore.
+        FontChoice font = ThemeManager.Fonts.FirstOrDefault(f => f.Name == SettingsStore.Current.FontName)
+                          ?? ThemeManager.Fonts[0];
+        ThemeManager.SetFont(font);
+
         DeleteLeftoverBooks();
     }
 

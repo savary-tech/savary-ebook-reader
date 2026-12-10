@@ -8,7 +8,7 @@
     WindowStartupLocation="CenterScreen"
     Background="{DynamicResource PanelBackgroundBrush}">
 
-        <DockPanel>
+    <DockPanel>
 
         <!-- ============================================================
              Top bar: espresso background, thin gold line underneath
@@ -107,6 +107,75 @@
                             Style="{StaticResource ChromeButton}"
                             Content="Open…"
                             Click="OpenButton_Click"/>
+
+                    <Button x:Name="RecentButton"
+                            Style="{StaticResource ChromeButton}"
+                            Content="Recent  ▾"
+                            Click="RecentButton_Click"/>
+
+                    <!-- Recent books menu: same look and behavior as the font menu -->
+                    <Popup x:Name="RecentPopup"
+                           PlacementTarget="{Binding ElementName=RecentButton}"
+                           Placement="Bottom"
+                           VerticalOffset="6"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           PopupAnimation="Fade"
+                           Opened="RecentPopup_Opened"
+                           Closed="RecentPopup_Closed">
+                        <Border Width="320"
+                                Margin="0,0,8,8"
+                                Padding="0,6"
+                                CornerRadius="6"
+                                Background="{DynamicResource PanelBackgroundBrush}"
+                                BorderBrush="{DynamicResource DividerBrush}"
+                                BorderThickness="1">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.35"/>
+                            </Border.Effect>
+
+                            <StackPanel>
+                                <TextBlock Text="RECENT BOOKS"
+                                           FontSize="10"
+                                           Opacity="0.6"
+                                           Margin="12,2,12,6"
+                                           Foreground="{DynamicResource PanelForegroundBrush}"/>
+
+                                <!-- Shown instead of the list when there's nothing yet -->
+                                <TextBlock x:Name="RecentEmptyText"
+                                           Text="Books you open will appear here."
+                                           FontStyle="Italic"
+                                           Opacity="0.7"
+                                           Margin="12,4,12,8"
+                                           Foreground="{DynamicResource PanelForegroundBrush}"/>
+
+                                <ListBox x:Name="RecentList"
+                                         Style="{StaticResource TocListStyle}"
+                                         Background="Transparent"
+                                         Padding="0"
+                                         MaxHeight="420"
+                                         SelectionChanged="RecentList_SelectionChanged">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel>
+                                                <!-- Title -->
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontSize="14"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <!-- Author · 42% -->
+                                                <TextBlock Text="{Binding Details}"
+                                                           FontSize="11.5"
+                                                           Opacity="0.7"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,1,0,0"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
 
                     <Border Width="1" Margin="6,4" Background="{DynamicResource ChromeHoverBrush}"/>
 

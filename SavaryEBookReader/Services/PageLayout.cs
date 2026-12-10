@@ -10,7 +10,8 @@ public enum PageMove
     First,   // first page of the chapter
     Last,    // last page of the chapter
     Anchor,  // the page holding the #anchor in the URL (or the first page if none)
-    Snap     // stay on the current page, re-aligned (after a resize or font change)
+    Snap,     // stay on the current page, re-aligned (after a resize or font change)
+    Restore  // a saved spot: the page at a given fraction of the chapter (0.0 - 1.0)
 }
 
 /// <summary>
@@ -147,38 +148,49 @@ public static class PageLayout
         })();
         """;
 
+
     /// <summary>
     /// Script that moves within the chapter and reports where we ended up,
     /// as JSON: {"page":2,"pages":9,"moved":true}
+    /// progress is only used by PageMove.Restore (0.0 = start, 1.0 = end).
     /// </summary>
-    public static string MoveScript(PageMove move) => $$"""
-        (function (mode) {
-            var root = document.scrollingElement || document.documentElement;
-            var w = document.documentElement.clientWidth || 1;
-            var pages = Math.max(1, Math.ceil((root.scrollWidth - 2) / w));
-            var current = Math.min(pages - 1, Math.floor((root.scrollLeft + 2) / w));
-            var target = current;
+    public static string MoveScript(PageMove move, double progress = 0)
+    {
+        // Always write the number with a dot (0.375), never a comma (0,375),
+        // whatever the PC's regional settings are: JavaScript only understands dots.
+        string progressJs = Math.Clamp(progress, 0, 1)
+            .ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
 
-            if (mode === 'next') target = current + 1;
-            else if (mode === 'prev') target = current - 1;
-            else if (mode === 'first') target = 0;
-            else if (mode === 'last') target = pages - 1;
-            else if (mode === 'anchor') {
-                var id = decodeURIComponent(location.hash.slice(1));
-                var el = id ? document.getElementById(id) : null;
-                target = el
-                    ? Math.floor((el.getBoundingClientRect().left + root.scrollLeft + 2) / w)
-                    : 0;
-            }
-            // 'snap': target stays = current
+        return $$"""
+            (function (mode, progress) {
+                var root = document.scrollingElement || document.documentElement;
+                var w = document.documentElement.clientWidth || 1;
+                var pages = Math.max(1, Math.ceil((root.scrollWidth - 2) / w));
+                var current = Math.min(pages - 1, Math.floor((root.scrollLeft + 2) / w));
+                var target = current;
 
-            var inRange = target >= 0 && target < pages;
-            if (!inRange) target = current;
+                if (mode === 'next') target = current + 1;
+                else if (mode === 'prev') target = current - 1;
+                else if (mode === 'first') target = 0;
+                else if (mode === 'last') target = pages - 1;
+                else if (mode === 'restore') target = Math.min(pages - 1, Math.round(progress * pages));
+                else if (mode === 'anchor') {
+                    var id = decodeURIComponent(location.hash.slice(1));
+                    var el = id ? document.getElementById(id) : null;
+                    target = el
+                        ? Math.floor((el.getBoundingClientRect().left + root.scrollLeft + 2) / w)
+                        : 0;
+                }
+                // 'snap': target stays = current
 
-            root.scrollLeft = target * w;
-            return { page: target, pages: pages, moved: inRange && target !== current };
-        })('{{move.ToString().ToLowerInvariant()}}')
-        """;
+                var inRange = target >= 0 && target < pages;
+                if (!inRange) target = current;
+
+                root.scrollLeft = target * w;
+                return { page: target, pages: pages, moved: inRange && target !== current };
+            })('{{move.ToString().ToLowerInvariant()}}', {{progressJs}})
+            """;
+    }
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
