@@ -9,7 +9,7 @@
 ; =====================================================================
 
 #define MyAppName      "Savary EBook Reader"
-#define MyAppVersion   "0.1.0"
+#define MyAppVersion   "0.2.0"
 #define MyAppPublisher "Savary Tech"
 #define MyAppURL       "https://github.com/savary-tech/savary-ebook-reader"
 #define MyAppExeName   "SavaryEBookReader.exe"
