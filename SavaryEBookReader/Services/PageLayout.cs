@@ -165,7 +165,30 @@ public static class PageLayout
             (function (mode, progress) {
                 var root = document.scrollingElement || document.documentElement;
                 var w = document.documentElement.clientWidth || 1;
+
+                // --- Count pages (with the end marker hidden, so it isn't counted) ---
+                var marker = document.getElementById('savary-end');
+                if (marker) marker.style.display = 'none';
+
                 var pages = Math.max(1, Math.ceil((root.scrollWidth - 2) / w));
+
+                // --- End marker ---
+                // The browser can only scroll as far as the content goes, and the
+                // content stops at the last column's right edge: one margin SHORT
+                // of where the last spread starts. This invisible 1px element sits
+                // at the very end of the last spread, so every spread can be
+                // scrolled to exactly.
+                if (!marker) {
+                    marker = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
+                    marker.id = 'savary-end';
+                    marker.setAttribute('aria-hidden', 'true');
+                    (document.body || document.documentElement).appendChild(marker);
+                }
+                marker.style.cssText =
+                    'position:absolute; top:0; width:1px; height:1px; display:block; ' +
+                    'left:' + (pages * w - 1) + 'px;';
+
+                // --- Where are we, where do we go ---
                 var current = Math.min(pages - 1, Math.floor((root.scrollLeft + 2) / w));
                 var target = current;
 
@@ -183,11 +206,15 @@ public static class PageLayout
                 }
                 // 'snap': target stays = current
 
-                var inRange = target >= 0 && target < pages;
-                if (!inRange) target = current;
+                if (target < 0 || target >= pages) target = current;
 
                 root.scrollLeft = target * w;
-                return { page: target, pages: pages, moved: inRange && target !== current };
+
+                // --- Report where we ACTUALLY are, not where we asked to go ---
+                // If the browser couldn't scroll there for any reason, "moved" is
+                // false, and the app changes chapter instead of getting stuck.
+                var actual = Math.min(pages - 1, Math.floor((root.scrollLeft + 2) / w));
+                return { page: actual, pages: pages, moved: actual !== current };
             })('{{move.ToString().ToLowerInvariant()}}', {{progressJs}})
             """;
     }
