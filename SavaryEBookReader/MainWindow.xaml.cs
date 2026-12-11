@@ -44,6 +44,11 @@ public partial class MainWindow : Window
 
     /// <summary>Used to wait until resizing stops before re-aligning pages.</summary>
     private int _resizeCounter;
+    /// <summary>
+    /// True while the app itself is changing the TOC selection (highlighting the current chapter). TocList_SelectionChanged ignores those changes;
+    /// only clicks by the user should navigate.
+    /// </summary>
+    private bool _syncingToc;
 
     public MainWindow()
     {
@@ -260,6 +265,7 @@ public partial class MainWindow : Window
             _pageCount = state.Pages;
             UpdateNavigationUi();
             SaveReadingPosition();
+            await SyncTocSelectionAsync();
         }
         return state;
     }
@@ -612,6 +618,10 @@ public partial class MainWindow : Window
 
     private void TocList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // The app just highlighted the current chapter: not a click, don't navigate.
+        if (_syncingToc)
+            return;
+
         if (TocList.SelectedItem is TocEntry entry)
             Navigate(entry.Href);
     }
@@ -706,6 +716,119 @@ public partial class MainWindow : Window
             ? $"Page {_page + 1} of {_pageCount}  ·  Section {_spineIndex + 1} of {chapters}"
             : "";
     }
+
+    // =====================================================================
+    //  Table of contents: highlight where you are
+    // =====================================================================
+
+    /// <summary>
+    /// Selects (highlights) the TOC entry for the current position and
+    /// scrolls the list to show it.
+    /// </summary>
+    private async Task SyncTocSelectionAsync()
+    {
+        if (_book is null || _spineIndex < 0)
+            return;
+
+        int spineIndex = _spineIndex;
+
+        // Entries that point INTO this chapter (with #anchors): ask the page
+        // which page each one starts on.
+        List<string> anchors = _book.Toc
+            .Where(t => t.SpineIndex == spineIndex && t.Anchor is not null)
+            .Select(t => t.Anchor!)
+            .Distinct()
+            .ToList();
+
+        Dictionary<string, int> anchorPages = new();
+        if (anchors.Count > 0)
+        {
+            string? json = await RunScriptAsync(PageLayout.AnchorPagesScript(anchors));
+            if (json is not null)
+                anchorPages = PageLayout.ParseAnchorPages(json);
+        }
+
+        // Moved to another chapter while we were waiting? That move will sync itself.
+        if (spineIndex != _spineIndex)
+            return;
+
+        TocEntry? current = FindCurrentTocEntry(anchorPages);
+        if (current == TocList.SelectedItem)
+            return;
+
+        _syncingToc = true;
+        try
+        {
+            TocList.SelectedItem = current;
+            if (current is not null)
+                TocList.ScrollIntoView(current);
+        }
+        finally
+        {
+            _syncingToc = false;
+        }
+    }
+
+    /// <summary>
+    /// The entry you're "inside": of all entries that start at or before the
+    /// current page, the one that starts LAST. On a tie (two entries starting
+    /// at the same spot), the later one in the list wins, unless the user
+    /// clicked one of them, which then stays selected.
+    /// Null if you're before the first entry (e.g. on the cover).
+    /// </summary>
+    private TocEntry? FindCurrentTocEntry(Dictionary<string, int> anchorPages)
+    {
+        if (_book is null)
+            return null;
+
+        TocEntry? best = null;
+        (int Spine, int Page) bestPos = (-1, -1);
+
+        TocEntry? clicked = TocList.SelectedItem as TocEntry;
+        (int Spine, int Page)? clickedPos = null;
+
+        foreach (TocEntry entry in _book.Toc)
+        {
+            // Not linked to a chapter, or in a later chapter: not reached yet.
+            if (entry.SpineIndex < 0 || entry.SpineIndex > _spineIndex)
+                continue;
+
+            // Where the entry starts. Entries in earlier chapters count as their
+            // chapter's page 0; we're past all of them anyway, so the TOC order
+            // (later wins) decides between them.
+            int page = 0;
+            if (entry.SpineIndex == _spineIndex)
+            {
+                if (entry.Anchor is not null && anchorPages.TryGetValue(entry.Anchor, out int anchorPage))
+                    page = anchorPage;
+
+                if (page > _page)
+                    continue; // starts further on in this chapter: not reached yet
+            }
+
+            var pos = (entry.SpineIndex, page);
+
+            // ">=" rather than ">": on a tie, the later entry in the list wins.
+            if (IsAtOrAfter(pos, bestPos))
+            {
+                best = entry;
+                bestPos = pos;
+            }
+
+            if (entry == clicked)
+                clickedPos = pos;
+        }
+
+        // Keep the user's own click if it starts at the same spot as the winner.
+        if (clicked is not null && clickedPos == bestPos)
+            return clicked;
+
+        return best;
+    }
+
+    /// <summary>Is position a at or after position b? Chapter first, then page.</summary>
+    private static bool IsAtOrAfter((int Spine, int Page) a, (int Spine, int Page) b) =>
+        a.Spine > b.Spine || (a.Spine == b.Spine && a.Page >= b.Page);
 
     // =====================================================================
     //  Keep the viewer inside the book

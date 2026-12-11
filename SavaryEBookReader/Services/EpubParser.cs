@@ -129,6 +129,9 @@ public static class EpubParser
                     book.Toc.Add(new TocEntry { Label = $"Section {i + 1}", Href = book.Spine[i].Href });
             }
 
+            // ---- 7. Link each TOC entry to its chapter file ----------------
+            LinkTocToSpine(book);
+
             return book;
         }
         catch
@@ -212,6 +215,39 @@ public static class EpubParser
     {
         try { read(); }
         catch (Exception ex) when (ex is XmlException or IOException) { }
+    }
+
+    /// <summary>
+    /// Sets each TOC entry's SpineIndex: which chapter file it points into.
+    /// "OEBPS/Text/ch3.xhtml#sec2" -> the spine item whose Href is "OEBPS/Text/ch3.xhtml".
+    /// Entries pointing at files outside the reading order get -1.
+    /// </summary>
+    private static void LinkTocToSpine(EpubBook book)
+    {
+        // File -> position in the reading order, built once for quick lookups.
+        var spineByFile = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < book.Spine.Count; i++)
+            spineByFile.TryAdd(FileKey(book.Spine[i].Href), i);
+
+        foreach (TocEntry entry in book.Toc)
+        {
+            entry.SpineIndex = spineByFile.TryGetValue(FileKey(entry.Href), out int index)
+                ? index
+                : -1;
+        }
+    }
+
+    /// <summary>
+    /// The file part of an href, decoded, for comparing:
+    /// "Text/Chapter%203.xhtml#top" -> "Text/Chapter 3.xhtml".
+    /// </summary>
+    private static string FileKey(string href)
+    {
+        int hash = href.IndexOf('#');
+        if (hash >= 0)
+            href = href[..hash];
+
+        return Uri.UnescapeDataString(href);
     }
 
     // =====================================================================

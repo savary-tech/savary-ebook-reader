@@ -234,4 +234,47 @@ public static class PageLayout
             return null;
         }
     }
+
+    /// <summary>
+    /// Script that reports which page (0-based) each of these element IDs is on,
+    /// as JSON: {"sec 1":0,"sec 2":1,"sec 3":3}.
+    /// IDs that don't exist in the page are left out.
+    /// </summary>
+    public static string AnchorPagesScript(IEnumerable<string> ids)
+    {
+        // JsonSerializer writes the list as a safe JavaScript array literal,
+        // even if an ID contains quotes or other special characters.
+        string idsJs = JsonSerializer.Serialize(ids);
+
+        return $$"""
+            (function (ids) {
+                var root = document.scrollingElement || document.documentElement;
+                var w = document.documentElement.clientWidth || 1;
+                var pages = {};
+                for (var i = 0; i < ids.length; i++) {
+                    var el = document.getElementById(ids[i]);
+                    if (el)
+                        pages[ids[i]] = Math.floor((el.getBoundingClientRect().left + root.scrollLeft + 2) / w);
+                }
+                return pages;
+            })({{idsJs}})
+            """;
+    }
+
+    /// <summary>
+    /// Reads the JSON that AnchorPagesScript returns.
+    /// An empty dictionary if the page wasn't ready.
+    /// </summary>
+    public static Dictionary<string, int> ParseAnchorPages(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, int>>(json) ?? new();
+        }
+        catch (JsonException)
+        {
+            return new();
+        }
+    }
+
 }

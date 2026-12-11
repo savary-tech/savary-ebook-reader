@@ -59,8 +59,29 @@ public class TocEntry
     public string Href { get; set; } = "";
 
     /// <summary>
-    /// What the ListBox shows (DisplayMemberPath="Title" in the XAML).
-    /// Indented by depth so sub-sections appear nested.
+    /// Which spine item (chapter file) this entry points into, or -1 if it
+    /// doesn't match any. Filled in by EpubParser.
+    /// </summary>
+    public int SpineIndex { get; set; } = -1;
+
+    /// <summary>
+    /// The part of Href after "#", decoded ("ch3.xhtml#sec%202" -> "sec 2"),
+    /// or null if the entry points to the start of its file.
+    /// </summary>
+    public string? Anchor
+    {
+        get
+        {
+            int hash = Href.IndexOf('#');
+            if (hash < 0 || hash == Href.Length - 1)
+                return null;
+
+            return Uri.UnescapeDataString(Href[(hash + 1)..]);
+        }
+    }
+
+    /// <summary>
+    /// What the ListBox shows. Indented by depth so sub-sections appear nested.
     /// </summary>
     public string Title => new string(' ', Depth * 4) + Label;
 }
