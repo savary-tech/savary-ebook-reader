@@ -1,14 +1,15 @@
-﻿using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using Microsoft.Web.WebView2.Core;
+﻿using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Win32;
 using SavaryEBookReader.Models;
 using SavaryEBookReader.Services;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
 
 namespace SavaryEBookReader;
 
@@ -49,6 +50,12 @@ public partial class MainWindow : Window
     /// only clicks by the user should navigate.
     /// </summary>
     private bool _syncingToc;
+    /// <summary>True once WebView2 is set up and books can be opened.
+    /// And a book handed over by another copy before we were ready.
+    /// Opened at the end of MainWindow_Loaded.
+    /// </summary>
+    private bool _ready;
+    private string? _pendingFile;
 
     public MainWindow()
     {
@@ -142,11 +149,69 @@ public partial class MainWindow : Window
 
         OpenButton.IsEnabled = true;
         RecentButton.IsEnabled = true;
+        _ready = true;
+
+        // A book Windows asked us to open (double-click, "Open with"), or one
+        // another copy handed over while we were starting, wins over the last book.
+        string? requested = _pendingFile ?? App.StartupFile;
+        _pendingFile = null;
+        if (requested is not null)
+        {
+            await OpenBookAsync(requested);
+            return;
+        }
 
         // Pick up where you left off: reopen the last book, if it's still there.
         RecentBook? last = SettingsStore.Current.RecentBooks.FirstOrDefault();
         if (last is not null && File.Exists(last.Path))
             await OpenBookAsync(last.Path, quiet: true);
+    }
+
+    // =====================================================================
+    //  Books handed over by another copy of the app
+    // =====================================================================
+
+    /// <summary>
+    /// Called (on the UI thread) when a second copy was started, e.g. by
+    /// double-clicking an .epub while the reader is already open.
+    /// path = the book to open, or null for "just come to the front".
+    /// </summary>
+    public async void ReceiveFromOtherCopy(string? path)
+    {
+        BringToFront();
+
+        if (path is null)
+            return;
+
+        // Still starting up: MainWindow_Loaded will open it when ready.
+        if (!_ready)
+        {
+            _pendingFile = path;
+            return;
+        }
+
+        FontPopup.IsOpen = false;
+        RecentPopup.IsOpen = false;
+
+        await OpenBookAsync(path);
+    }
+
+    /// <summary>
+    /// Restores the window if it's minimized and puts it in front of other windows.
+    /// </summary>
+    private void BringToFront()
+    {
+        // SC_RESTORE puts it back the way it was, maximized included.
+        // (Setting WindowState = Normal would un-maximize it.)
+        if (WindowState == WindowState.Minimized)
+            SystemCommands.RestoreWindow(this);
+
+        Activate();
+
+        // Briefly "always on top": a reliable nudge to the front of the stack
+        // if Windows didn't let Activate() bring the window forward.
+        Topmost = true;
+        Topmost = false;
     }
 
     protected override void OnClosed(EventArgs e)

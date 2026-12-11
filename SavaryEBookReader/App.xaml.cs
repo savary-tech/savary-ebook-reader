@@ -7,11 +7,38 @@ namespace SavaryEBookReader;
 
 public partial class App : Application
 {
+    /// <summary>
+    /// The .epub Windows asked us to open (double-click, "Open with"), or null.
+    /// MainWindow opens this instead of the last book.
+    /// </summary>
+    public static string? StartupFile { get; private set; }
+
+    private MainWindow? _window;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
         DispatcherUnhandledException += App_DispatcherUnhandledException;
+
+        StartupFile = GetFileArgument(e.Args);
+
+        // ---- One copy per user ----
+        if (SingleInstance.TryBecomePrimary())
+        {
+            // We're the first copy: accept books from later copies.
+            // The listener runs on a background thread, so hop to the UI thread.
+            SingleInstance.StartListening(path =>
+                Dispatcher.InvokeAsync(() => _window?.ReceiveFromOtherCopy(path)));
+        }
+        else if (SingleInstance.SendToPrimary(StartupFile))
+        {
+            // The running copy has the book now. Exit without opening a window.
+            Shutdown();
+            return;
+        }
+        // else: another copy exists but didn't answer (frozen or closing).
+        // Start as a normal window rather than do nothing.
 
         // Load settings first: everything below depends on them.
         SettingsStore.Load();
@@ -26,6 +53,37 @@ public partial class App : Application
         ThemeManager.SetFont(font);
 
         DeleteLeftoverBooks();
+
+        // Replaces StartupUri="MainWindow.xaml".
+        _window = new MainWindow();
+        MainWindow = _window;
+        _window.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        SingleInstance.Stop();
+        base.OnExit(e);
+    }
+
+    /// <summary>
+    /// The first command-line argument as a full path, or null if there isn't one.
+    /// </summary>
+    private static string? GetFileArgument(string[] args)
+    {
+        if (args.Length == 0 || string.IsNullOrWhiteSpace(args[0]))
+            return null;
+
+        try
+        {
+            // Make it absolute HERE: the running copy may have a different
+            // current folder, so "book.epub" would mean something else to it.
+            return Path.GetFullPath(args[0]);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
