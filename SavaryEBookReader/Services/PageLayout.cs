@@ -165,6 +165,7 @@ public static class PageLayout
             (function (mode, progress) {
                 var root = document.scrollingElement || document.documentElement;
                 var w = document.documentElement.clientWidth || 1;
+                var startLeft = root.scrollLeft;
 
                 // --- Count pages (with the end marker hidden, so it isn't counted) ---
                 var marker = document.getElementById('savary-end');
@@ -189,7 +190,7 @@ public static class PageLayout
                     'left:' + (pages * w - 1) + 'px;';
 
                 // --- Where are we, where do we go ---
-                var current = Math.min(pages - 1, Math.floor((root.scrollLeft + 2) / w));
+                var current = Math.min(pages - 1, Math.floor((startLeft + 2) / w));
                 var target = current;
 
                 if (mode === 'next') target = current + 1;
@@ -210,9 +211,6 @@ public static class PageLayout
 
                 root.scrollLeft = target * w;
 
-                // --- Report where we ACTUALLY are, not where we asked to go ---
-                // If the browser couldn't scroll there for any reason, "moved" is
-                // false, and the app changes chapter instead of getting stuck.
                 var actual = Math.min(pages - 1, Math.floor((root.scrollLeft + 2) / w));
                 return { page: actual, pages: pages, moved: actual !== current };
             })('{{move.ToString().ToLowerInvariant()}}', {{progressJs}})
