@@ -357,25 +357,93 @@
         </Border>
 
         <!-- ============================================================
-             Middle: table of contents | splitter | page
+             Middle: side panel (Contents | Search) | splitter | page
              ============================================================ -->
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260" MinWidth="120"/>
+                <ColumnDefinition Width="260" MinWidth="160"/>
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <ListBox x:Name="TocList"
-                     Grid.Column="0"
-                     Style="{StaticResource TocListStyle}"
-                     SelectionChanged="TocList_SelectionChanged">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding Title}" TextWrapping="Wrap"/>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+            <!-- ===== Side panel ===== -->
+            <DockPanel Grid.Column="0" Background="{DynamicResource PanelBackgroundBrush}">
+
+                <!-- Tabs. Which one starts selected is set in code
+                     (MainWindow constructor), once both panels exist. -->
+                <Border DockPanel.Dock="Top"
+                        BorderBrush="{DynamicResource DividerBrush}"
+                        BorderThickness="0,0,0,1">
+                    <UniformGrid Columns="2">
+                        <RadioButton x:Name="ContentsTab"
+                                     Content="Contents"
+                                     GroupName="SidePanel"
+                                     Style="{StaticResource PanelTab}"
+                                     Checked="PanelTab_Checked"/>
+                        <RadioButton x:Name="SearchTab"
+                                     Content="Search"
+                                     GroupName="SidePanel"
+                                     Style="{StaticResource PanelTab}"
+                                     ToolTip="Search this book (Ctrl+F)"
+                                     Checked="PanelTab_Checked"/>
+                    </UniformGrid>
+                </Border>
+
+                <!-- Both panels share this space; only one is visible at a time. -->
+                <Grid>
+                    <!-- Contents: the table of contents, as before -->
+                    <ListBox x:Name="TocList"
+                             Style="{StaticResource TocListStyle}"
+                             SelectionChanged="TocList_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Title}" TextWrapping="Wrap"/>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- Search: box, result count, results -->
+                    <DockPanel x:Name="SearchPanel" Visibility="Collapsed">
+                        <TextBox x:Name="SearchBox"
+                                 DockPanel.Dock="Top"
+                                 Margin="10,10,10,6"
+                                 Style="{StaticResource SearchBox}"
+                                 Tag="Search this book"
+                                 KeyDown="SearchBox_KeyDown"
+                                 TextChanged="SearchBox_TextChanged"/>
+
+                        <TextBlock x:Name="SearchStatus"
+                                   DockPanel.Dock="Top"
+                                   Margin="12,0,12,6"
+                                   FontSize="11"
+                                   Opacity="0.65"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource PanelForegroundBrush}"
+                                   Text="Type a word or phrase, then press Enter."/>
+
+                        <ListBox x:Name="SearchResultsList"
+                                 Style="{StaticResource TocListStyle}"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 SelectionChanged="SearchResultsList_SelectionChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,2">
+                                        <!-- Chapter name: small and faded -->
+                                        <TextBlock Text="{Binding Chapter}"
+                                                   FontSize="11"
+                                                   Opacity="0.6"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <!-- "…text before MATCH text after…" -->
+                                        <TextBlock TextWrapping="Wrap" FontSize="12.5">
+                                            <Run Text="{Binding Before, Mode=OneWay}"/><Run Text="{Binding Match, Mode=OneWay}" FontWeight="Bold"/><Run Text="{Binding After, Mode=OneWay}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Grid>
+            </DockPanel>
 
             <GridSplitter Grid.Column="1"
                           HorizontalAlignment="Stretch"

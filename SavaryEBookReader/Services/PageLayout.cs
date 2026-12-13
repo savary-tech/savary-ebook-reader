@@ -12,10 +12,10 @@ public enum PageMargins
 
 public enum PageMove
 {
-    Next,    // one page forward
-    Prev,    // one page back
+    Next,
+    Prev,
     First,   // first page of the chapter
-    Last,    // last page of the chapter
+    Last,
     Anchor,  // the page holding the #anchor in the URL (or the first page if none)
     Snap,     // stay on the current page, re-aligned (after a resize or font change)
     Restore,  // a saved spot: the page at a given fraction of the chapter (0.0 - 1.0)
@@ -101,6 +101,11 @@ public static class PageLayout
 
             /* Don't leave a heading alone at the bottom of a column. */
             h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+            
+            /* The search result you clicked: soft gold behind the text. */
+            ::highlight(savary-search) {
+                background-color: rgba(212, 168, 60, 0.55);
+            }
 
             /* Narrow window: one page at a time. */
             @media (max-width: {{SinglePageBelow}}px) {
@@ -208,6 +213,106 @@ public static class PageLayout
                 }
             }
             return false; // e.g. a page that's only a picture
+        })()
+        """;
+    /// <summary>
+    /// Finds the occurrence-th match (0-based) of query in this chapter, using
+    /// exactly the same rules as BookSearch.Fold, highlights it, and saves it
+    /// as the place for MoveScript(PageMove.Keep) to turn to.
+    /// Returns true if found.
+    /// </summary>
+    public static string FindScript(string query, int occurrence)
+    {
+        string queryJs = JsonSerializer.Serialize(query);
+
+        return $$"""
+            (function (query, occurrence) {
+                // ---- Same matching rules as BookSearch.FoldChar ----
+                function fold(c) {
+                    if (c !== '\ufeff' && /[\s\u0085]/.test(c)) return ' ';
+                    var code = c.charCodeAt(0);
+                    if (code < 128) return c.toLowerCase();
+                    if (code >= 0xD800 && code <= 0xDFFF) return c; // half of an emoji
+                    return c.normalize('NFD').charAt(0).toLowerCase().charAt(0);
+                }
+
+                // Runs of whitespace become ONE space. map[i] = position of
+                // folded character i in the original text (BookSearch.Fold).
+                function foldText(s, map) {
+                    var out = '', lastSpace = false;
+                    for (var i = 0; i < s.length; i++) {
+                        var f = fold(s.charAt(i));
+                        if (f === ' ') {
+                            if (lastSpace) continue;
+                            lastSpace = true;
+                        } else {
+                            lastSpace = false;
+                        }
+                        out += f;
+                        if (map) map.push(i);
+                    }
+                    return out;
+                }
+
+                var body = document.body;
+                if (!body || !window.CSS || !CSS.highlights || !window.Highlight) return false;
+
+                // ---- All the text in <body>, in order (like BookSearch.ReadChapterText) ----
+                var nodes = [], starts = [], raw = '';
+                var walker = document.createTreeWalker(body,
+                    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION);
+                for (var n = walker.nextNode(); n; n = walker.nextNode()) {
+                    var parent = n.parentNode ? n.parentNode.localName : '';
+                    if (parent === 'script' || parent === 'style') continue;
+                    nodes.push(n);
+                    starts.push(raw.length);
+                    raw += n.data;
+                }
+
+                var map = [];
+                var text = foldText(raw, map);
+                var needle = foldText(query, null);
+                if (!needle) return false;
+
+                // ---- The occurrence-th match, never overlapping (like BookSearch) ----
+                var at = -1, from = 0;
+                for (var k = 0; k <= occurrence; k++) {
+                    at = text.indexOf(needle, from);
+                    if (at < 0) return false;
+                    from = at + needle.length;
+                }
+                var rawStart = map[at];
+                var rawEnd = map[at + needle.length - 1] + 1;
+
+                // ---- Back from "position in all the text" to "this text node, this offset" ----
+                function locate(pos, isEnd) {
+                    for (var i = 0; i < nodes.length; i++) {
+                        var start = starts[i], end = start + nodes[i].data.length;
+                        if (isEnd ? (pos > start && pos <= end) : (pos >= start && pos < end))
+                            return { node: nodes[i], offset: pos - start };
+                    }
+                    return null;
+                }
+                var s = locate(rawStart, false), e = locate(rawEnd, true);
+                if (!s || !e) return false;
+
+                var range = document.createRange();
+                range.setStart(s.node, s.offset);
+                range.setEnd(e.node, e.offset);
+
+                // Color it (::highlight(savary-search) in the layout CSS)...
+                CSS.highlights.set('savary-search', new Highlight(range));
+                // ...and let MoveScript('keep') turn to its page.
+                window.__savaryPlace = range.cloneRange();
+                return true;
+            })({{queryJs}}, {{occurrence}})
+            """;
+    }
+
+    /// <summary>Removes the search highlight from the page.</summary>
+    public const string ClearSearchScript = """
+        (function () {
+            if (window.CSS && CSS.highlights) CSS.highlights.delete('savary-search');
         })()
         """;
 

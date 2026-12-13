@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace SavaryEBookReader;
 
@@ -49,17 +50,28 @@ public partial class MainWindow : Window
     /// True while the app itself is changing the TOC selection (highlighting the current chapter). TocList_SelectionChanged ignores those changes;
     /// only clicks by the user should navigate.
     /// </summary>
+
     private bool _syncingToc;
     /// <summary>True once WebView2 is set up and books can be opened.
-    /// And a book handed over by another copy before we were ready.
-    /// Opened at the end of MainWindow_Loaded.
+    /// And a book handed over by another copy before we were ready. Opened at the end of MainWindow_Loaded.
     /// </summary>
     private bool _ready;
     private string? _pendingFile;
+
     /// <summary>
     /// Lets only one restyle run at a time. Clicking A+ three times quickly would otherwise start three overlapping remember/restyle/move runs.
     /// </summary>
     private readonly SemaphoreSlim _restyleLock = new(1, 1);
+
+    /// <summary>Cancels a running search when a new one starts.</summary>
+    private CancellationTokenSource? _searchCts;
+    /// <summary>The text the current results were found with (the box may have changed since).</summary>
+ 
+    private string? _searchQuery;
+    /// <summary>
+    /// Set when a search result is in another chapter: once that chapter loads, find and highlight this match and turn to its page.
+    /// </summary>
+    private (string Query, int Occurrence)? _pendingFind;
 
     public MainWindow()
     {
@@ -91,6 +103,9 @@ public partial class MainWindow : Window
 
         // Arrow keys, Page Up/Down, Home/End.
         PreviewKeyDown += Window_PreviewKeyDown;
+
+        // Side panel starts on Contents. (Set here, not in XAML: the tab's Checked handler needs both panels to exist already.)
+        ContentsTab.IsChecked = true;
 
         // Fill the font menu and highlight the current choice.
         FontList.ItemsSource = ThemeManager.Fonts;
@@ -542,6 +557,146 @@ public partial class MainWindow : Window
     }
 
     // =====================================================================
+    //  Side panel tabs and search
+    // =====================================================================
+
+    private void PanelTab_Checked(object sender, RoutedEventArgs e)
+    {
+        bool search = sender == SearchTab;
+        TocList.Visibility = search ? Visibility.Collapsed : Visibility.Visible;
+        SearchPanel.Visibility = search ? Visibility.Visible : Visibility.Collapsed;
+
+        if (search)
+            FocusSearchBox();
+    }
+
+    /// <summary>Ctrl+F: show the Search tab and put the cursor in the box.</summary>
+    private void OpenSearch()
+    {
+        SearchTab.IsChecked = true; // does nothing if already on Search...
+        FocusSearchBox();           // ...so focus the box either way
+    }
+
+    private void FocusSearchBox()
+    {
+        // The box may have only just become visible: wait until WPF has
+        // laid it out, then focus it and select any old text to type over.
+        Dispatcher.InvokeAsync(() =>
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+        }, DispatcherPriority.Input);
+    }
+
+    private async void SearchBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            await RunSearchAsync();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            SearchBox.Clear(); // TextChanged does the rest
+        }
+    }
+
+    private async void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        // Emptied the box: clear the results and the highlight on the page.
+        if (SearchBox.Text.Length == 0)
+        {
+            ResetSearch();
+            await RunScriptAsync(PageLayout.ClearSearchScript);
+        }
+    }
+
+    /// <summary>Searches the whole book (on a background thread) and lists the results.</summary>
+    private async Task RunSearchAsync()
+    {
+        if (_book is null)
+        {
+            SearchStatus.Text = "Open a book first.";
+            return;
+        }
+
+        string query = SearchBox.Text.Trim();
+        if (query.Length < BookSearch.MinQueryLength)
+        {
+            SearchStatus.Text = $"Type at least {BookSearch.MinQueryLength} characters.";
+            return;
+        }
+
+        // Stop a search that's still running, and start fresh.
+        _searchCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        EpubBook book = _book;
+
+        SearchStatus.Text = "Searching…";
+        SearchResultsList.ItemsSource = null;
+        await RunScriptAsync(PageLayout.ClearSearchScript);
+
+        List<SearchResult> results;
+        try
+        {
+            results = await Task.Run(() => BookSearch.Search(book, query, cts.Token), cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // a newer search replaced this one
+        }
+
+        // A newer search started, or another book was opened, while we searched.
+        if (cts != _searchCts || book != _book)
+            return;
+
+        _searchQuery = query;
+        SearchResultsList.ItemsSource = results;
+        SearchStatus.Text = results.Count switch
+        {
+            0 => $"No results for “{query}”.",
+            1 => "1 result",
+            >= BookSearch.MaxResults => $"First {BookSearch.MaxResults} results. Try a longer phrase.",
+            _ => $"{results.Count} results",
+        };
+    }
+
+    private async void SearchResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_book is null || _searchQuery is null
+            || SearchResultsList.SelectedItem is not SearchResult result)
+            return;
+
+        if (result.SpineIndex == _spineIndex && !_loadingChapter)
+        {
+            // Same chapter: highlight it and turn to its page right away.
+            await RunScriptAsync(PageLayout.FindScript(_searchQuery, result.Occurrence));
+            await MovePageAsync(PageMove.Keep);
+        }
+        else
+        {
+            // Another chapter: load it; NavigationCompleted finishes the job.
+            _pendingFind = (_searchQuery, result.Occurrence);
+            _openAtEnd = false;
+            _restoreProgress = null;
+            GoToSpine(result.SpineIndex);
+        }
+    }
+
+    /// <summary>Back to an empty search (new book, or the box was cleared).</summary>
+    private void ResetSearch()
+    {
+        _searchCts?.Cancel();
+        _searchCts = null;
+        _searchQuery = null;
+        _pendingFind = null;
+        SearchResultsList.ItemsSource = null;
+        SearchStatus.Text = "Type a word or phrase, then press Enter.";
+    }
+
+    // =====================================================================
     //  Recent books
     // =====================================================================
 
@@ -623,8 +778,7 @@ public partial class MainWindow : Window
         EpubBook newBook;
         try
         {
-            // Unzipping can take a moment: do it off the UI thread
-            // so the window doesn't freeze.
+            // Unzipping can take a moment: do it off the UI thread so the window doesn't freeze.
             newBook = await Task.Run(() => EpubParser.Open(path));
         }
         catch (Exception ex)
@@ -659,8 +813,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowBook(EpubBook book, int spineIndex, double chapterProgress)
     {
-        // BookServer reads _book on every request, so switching books
-        // is just a matter of replacing it.
+        // BookServer reads _book on every request, so switching books = replacing it.
         _book = book;
         _spineIndex = -1;
         _page = 0;
@@ -671,6 +824,7 @@ public partial class MainWindow : Window
         Title = $"{book.Title} - Savary EBook Reader";
         StatusText.Text = DescribeBook(book);
         TocList.ItemsSource = book.Toc;
+        ResetSearch();
 
         GoToSpine(Math.Clamp(spineIndex, 0, book.Spine.Count - 1));
     }
@@ -719,11 +873,21 @@ public partial class MainWindow : Window
     /// </summary>
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Ctrl+F: jump to the search box, from anywhere (even the book page).
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            OpenSearch();
+            return;
+        }
+
         if (_book is null)
             return;
 
-        // Let the table of contents and the menus use the arrow keys themselves.
-        if (TocList.IsKeyboardFocusWithin || FontPopup.IsOpen || RecentPopup.IsOpen)
+        // Let the table of contents, the search box and results, and the menus
+        // use the arrow keys (and Home/End) themselves.
+        if (TocList.IsKeyboardFocusWithin || SearchPanel.IsKeyboardFocusWithin
+            || FontPopup.IsOpen || RecentPopup.IsOpen)
             return;
 
         switch (e.Key)
@@ -811,6 +975,13 @@ public partial class MainWindow : Window
         {
             _restoreProgress = null;
             await MovePageAsync(PageMove.Restore, progress);
+        }
+        else if (_pendingFind is var (query, occurrence))
+        {
+            // A search result in this chapter was clicked: highlight it, go to its page.
+            _pendingFind = null;
+            await RunScriptAsync(PageLayout.FindScript(query, occurrence));
+            await MovePageAsync(PageMove.Keep);
         }
         else
         {
