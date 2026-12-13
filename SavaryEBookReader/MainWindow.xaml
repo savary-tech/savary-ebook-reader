@@ -35,14 +35,14 @@
                     <Popup x:Name="FontPopup"
                            PlacementTarget="{Binding ElementName=FontButton}"
                            Placement="Bottom"
-                           HorizontalOffset="-168"
+                           HorizontalOffset="-208"
                            VerticalOffset="6"
                            StaysOpen="False"
                            AllowsTransparency="True"
                            PopupAnimation="Fade"
                            Opened="FontPopup_Opened"
                            Closed="FontPopup_Closed">
-                        <Border Width="200"
+                        <Border Width="240"
                                 Margin="0,0,8,8"
                                 Padding="0,6"
                                 CornerRadius="6"
@@ -53,12 +53,154 @@
                                 <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.35"/>
                             </Border.Effect>
 
+                            <Border.Resources>
+                                <!-- Small heading above each section -->
+                                <Style x:Key="MenuHeading" TargetType="TextBlock">
+                                    <Setter Property="FontSize" Value="10"/>
+                                    <Setter Property="Opacity" Value="0.6"/>
+                                    <Setter Property="Margin" Value="12,2,12,6"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource PanelForegroundBrush}"/>
+                                </Style>
+
+                                <!-- A− / A+ buttons, in panel colors -->
+                                <Style x:Key="MenuButton" TargetType="Button">
+                                    <Setter Property="Foreground" Value="{DynamicResource PanelForegroundBrush}"/>
+                                    <Setter Property="Width" Value="40"/>
+                                    <Setter Property="Height" Value="30"/>
+                                    <Setter Property="Cursor" Value="Hand"/>
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Bd"
+                                                        Background="Transparent"
+                                                        BorderBrush="{DynamicResource DividerBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4">
+                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PanelHoverBrush}"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsPressed" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PanelSelectedBrush}"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.35"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+
+                                <!-- Narrow / Normal / Wide: one segment of a joined button row.
+                                     Selected = darker background + gold underline. -->
+                                <Style x:Key="MenuSegment" TargetType="RadioButton">
+                                    <Setter Property="Foreground" Value="{DynamicResource PanelForegroundBrush}"/>
+                                    <Setter Property="FontSize" Value="12"/>
+                                    <Setter Property="Height" Value="30"/>
+                                    <Setter Property="Cursor" Value="Hand"/>
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="RadioButton">
+                                                <Border x:Name="Bd" Background="Transparent">
+                                                    <Grid>
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        <Border x:Name="Underline"
+                                                                Height="2"
+                                                                Margin="8,0,8,3"
+                                                                VerticalAlignment="Bottom"
+                                                                Background="{DynamicResource AccentBrush}"
+                                                                Visibility="Collapsed"/>
+                                                    </Grid>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PanelHoverBrush}"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PanelSelectedBrush}"/>
+                                                        <Setter TargetName="Underline" Property="Visibility" Value="Visible"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </Border.Resources>
+
                             <StackPanel>
-                                <TextBlock Text="FONT"
-                                           FontSize="10"
-                                           Opacity="0.6"
-                                           Margin="12,2,12,6"
-                                           Foreground="{DynamicResource PanelForegroundBrush}"/>
+                                <!-- ===== Text size ===== -->
+                                <TextBlock Text="TEXT SIZE" Style="{StaticResource MenuHeading}"/>
+
+                                <Grid Margin="12,0,12,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button x:Name="TextSmallerButton"
+                                            Grid.Column="0"
+                                            Style="{StaticResource MenuButton}"
+                                            ToolTip="Smaller text"
+                                            Click="TextSmallerButton_Click">
+                                        <TextBlock Text="A−" FontSize="12"/>
+                                    </Button>
+
+                                    <TextBlock x:Name="TextSizeLabel"
+                                               Grid.Column="1"
+                                               Text="100%"
+                                               FontSize="13"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource PanelForegroundBrush}"/>
+
+                                    <Button x:Name="TextBiggerButton"
+                                            Grid.Column="2"
+                                            Style="{StaticResource MenuButton}"
+                                            ToolTip="Bigger text"
+                                            Click="TextBiggerButton_Click">
+                                        <TextBlock Text="A+" FontSize="17"/>
+                                    </Button>
+                                </Grid>
+
+                                <!-- ===== Margins ===== -->
+                                <TextBlock Text="MARGINS" Style="{StaticResource MenuHeading}"/>
+
+                                <Border Margin="12,0,12,10"
+                                        BorderBrush="{DynamicResource DividerBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        ClipToBounds="True">
+                                    <UniformGrid Columns="3">
+                                        <RadioButton x:Name="MarginNarrowButton"
+                                                     Content="Narrow"
+                                                     GroupName="Margins"
+                                                     Style="{StaticResource MenuSegment}"
+                                                     Checked="MarginButton_Checked"/>
+                                        <RadioButton x:Name="MarginNormalButton"
+                                                     Content="Normal"
+                                                     GroupName="Margins"
+                                                     Style="{StaticResource MenuSegment}"
+                                                     Checked="MarginButton_Checked"/>
+                                        <RadioButton x:Name="MarginWideButton"
+                                                     Content="Wide"
+                                                     GroupName="Margins"
+                                                     Style="{StaticResource MenuSegment}"
+                                                     Checked="MarginButton_Checked"/>
+                                    </UniformGrid>
+                                </Border>
+
+                                <!-- ===== Font ===== -->
+                                <Border Height="1"
+                                        Margin="0,0,0,8"
+                                        Background="{DynamicResource DividerBrush}"/>
+
+                                <TextBlock Text="FONT" Style="{StaticResource MenuHeading}"/>
 
                                 <ListBox x:Name="FontList"
                                          Style="{StaticResource TocListStyle}"

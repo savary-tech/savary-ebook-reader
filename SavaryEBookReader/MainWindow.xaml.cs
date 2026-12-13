@@ -56,6 +56,10 @@ public partial class MainWindow : Window
     /// </summary>
     private bool _ready;
     private string? _pendingFile;
+    /// <summary>
+    /// Lets only one restyle run at a time. Clicking A+ three times quickly would otherwise start three overlapping remember/restyle/move runs.
+    /// </summary>
+    private readonly SemaphoreSlim _restyleLock = new(1, 1);
 
     public MainWindow()
     {
@@ -91,6 +95,7 @@ public partial class MainWindow : Window
         // Fill the font menu and highlight the current choice.
         FontList.ItemsSource = ThemeManager.Fonts;
         FontList.SelectedItem = ThemeManager.CurrentFont;
+        UpdateTextSettingsUi();
 
         // Restyle the page whenever the theme or font changes.
         ThemeManager.ThemeChanged += ApplyThemeToViewer;
@@ -395,8 +400,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Brings the page in line with the current theme/font.
-    /// A new font changes how much fits on a page, so re-align afterwards.
+    /// Brings the page in line with the current theme, font, text size and margins.
+    /// Anything but a color change reflows the text, so remember the first letter
+    /// on the spread beforehand and turn to wherever it ended up.
     /// </summary>
     private async void ApplyThemeToViewer()
     {
@@ -408,8 +414,17 @@ public partial class MainWindow : Window
         System.Windows.Media.Color bg = ThemeManager.Palette.PageBackground;
         Viewer.DefaultBackgroundColor = System.Drawing.Color.FromArgb(bg.R, bg.G, bg.B);
 
-        await StylePageAsync(prepare: false);
-        await MovePageAsync(PageMove.Snap);
+        await _restyleLock.WaitAsync();
+        try
+        {
+            await RunScriptAsync(PageLayout.RememberPlaceScript);
+            await StylePageAsync(prepare: false);
+            await MovePageAsync(PageMove.Keep);
+        }
+        finally
+        {
+            _restyleLock.Release();
+        }
     }
 
     /// <summary>
@@ -466,6 +481,64 @@ public partial class MainWindow : Window
         }
 
         FontPopup.IsOpen = false;
+    }
+
+    // =====================================================================
+    //  Text size and margins (in the font menu)
+    // =====================================================================
+
+    private void TextSmallerButton_Click(object sender, RoutedEventArgs e) => ChangeTextSize(-1);
+
+    private void TextBiggerButton_Click(object sender, RoutedEventArgs e) => ChangeTextSize(+1);
+
+    /// <summary>
+    /// One step smaller (-1) or bigger (+1). The menu stays open,
+    /// so you can click several times and watch the page change.
+    /// </summary>
+    private void ChangeTextSize(int direction)
+    {
+        ThemeManager.StepTextSize(direction); // raises ThemeChanged -> page restyled
+
+        SettingsStore.Current.TextSize = ThemeManager.CurrentTextSize;
+        SettingsStore.Save();
+
+        UpdateTextSettingsUi();
+    }
+
+    private void MarginButton_Checked(object sender, RoutedEventArgs e)
+    {
+        PageMargins margins =
+            sender == MarginNarrowButton ? PageMargins.Narrow :
+            sender == MarginWideButton ? PageMargins.Wide :
+            PageMargins.Normal;
+
+        // Also fires when UpdateTextSettingsUi selects the button: nothing to do then.
+        if (margins == ThemeManager.CurrentMargins)
+            return;
+
+        ThemeManager.SetMargins(margins); // raises ThemeChanged -> page restyled
+
+        SettingsStore.Current.Margins = margins;
+        SettingsStore.Save();
+    }
+
+    /// <summary>
+    /// Shows the current size ("120%"), greys out A− / A+ at either end,
+    /// and selects the current margin button.
+    /// </summary>
+    private void UpdateTextSettingsUi()
+    {
+        TextSizeLabel.Text = $"{ThemeManager.CurrentTextSize}%";
+        TextSmallerButton.IsEnabled = ThemeManager.CanShrinkText;
+        TextBiggerButton.IsEnabled = ThemeManager.CanGrowText;
+
+        RadioButton marginButton = ThemeManager.CurrentMargins switch
+        {
+            PageMargins.Narrow => MarginNarrowButton,
+            PageMargins.Wide => MarginWideButton,
+            _ => MarginNormalButton,
+        };
+        marginButton.IsChecked = true;
     }
 
     // =====================================================================

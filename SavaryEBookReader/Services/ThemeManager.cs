@@ -131,6 +131,19 @@ public static class ThemeManager
 
     // Must come after Fonts: static initializers run top to bottom.
     public static FontChoice CurrentFont { get; private set; } = Fonts[0];
+    /// <summary>
+    /// Text sizes offered by A− / A+, in percent. The steps get bigger toward the top, where small differences are hard to see.
+    /// </summary>
+    public static IReadOnlyList<int> TextSizes { get; } = [80, 90, 100, 110, 120, 135, 150, 175, 200];
+
+    /// <summary>Current text size in percent (100 = normal).</summary>
+    public static int CurrentTextSize { get; private set; } = 100;
+
+    /// <summary>Current space around the text.</summary>
+    public static PageMargins CurrentMargins { get; private set; } = PageMargins.Normal;
+
+    public static bool CanShrinkText => CurrentTextSize > TextSizes[0];
+    public static bool CanGrowText => CurrentTextSize < TextSizes[^1];
 
     public static ThemePalette Palette => Palettes[Current];
 
@@ -167,6 +180,40 @@ public static class ThemeManager
     public static void SetFont(FontChoice font)
     {
         CurrentFont = font;
+        ThemeChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Sets the text size, snapped to the nearest size in TextSizes
+    /// (so a hand-edited settings file can't produce an odd value).
+    /// </summary>
+    public static void SetTextSize(int percent)
+    {
+        int snapped = TextSizes.MinBy(size => Math.Abs(size - percent));
+        if (snapped == CurrentTextSize)
+            return;
+
+        CurrentTextSize = snapped;
+        ThemeChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// One step bigger (+1) or smaller (-1). Does nothing at either end.
+    /// </summary>
+    public static void StepTextSize(int direction)
+    {
+        int index = TextSizes.ToList().IndexOf(CurrentTextSize);
+        int next = Math.Clamp(index + direction, 0, TextSizes.Count - 1);
+        SetTextSize(TextSizes[next]);
+    }
+
+    /// <summary>Sets the space around the text.</summary>
+    public static void SetMargins(PageMargins margins)
+    {
+        if (margins == CurrentMargins)
+            return;
+
+        CurrentMargins = margins;
         ThemeChanged?.Invoke();
     }
 
@@ -211,10 +258,19 @@ public static class ThemeManager
                 """);
         }
 
+        // ---- Text size ----
+        // html sets the base size. body is reset to that base (1rem), so
+        // books that fix their body text in pt or px still follow A− / A+.
+        // Everything sized in em or % inside the body scales along with it.
+        css.AppendLine($$"""
+            html { font-size: {{CurrentTextSize}}% !important; }
+            body { font-size: 1rem !important; }
+            """);
+
         // ---- Layout: two-page spread ----
         // Spine shadow = the theme's text color at ~12% opacity
         // ("1F" is the alpha in #RRGGBBAA), so it suits every theme.
-        css.AppendLine(PageLayout.Css(spineColor: fg + "1F"));
+        css.AppendLine(PageLayout.Css(spineColor: fg + "1F", CurrentMargins));
 
         return css.ToString();
     }

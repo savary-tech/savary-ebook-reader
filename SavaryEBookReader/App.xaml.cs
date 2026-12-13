@@ -51,6 +51,9 @@ public partial class App : Application
         FontChoice font = ThemeManager.Fonts.FirstOrDefault(f => f.Name == SettingsStore.Current.FontName)
                           ?? ThemeManager.Fonts[0];
         ThemeManager.SetFont(font);
+        // Saved text size (snapped to the nearest size A− / A+ offers) and margins.
+        ThemeManager.SetTextSize(SettingsStore.Current.TextSize);
+        ThemeManager.SetMargins(SettingsStore.Current.Margins);
 
         DeleteLeftoverBooks();
 

@@ -19,6 +19,13 @@ public class AppSettings
     /// <summary>The FontChoice.Name that was picked, e.g. "Georgia".</summary>
     public string FontName { get; set; } = "Book's original";
 
+    /// <summary>Text size in percent (100 = normal). One of ThemeManager.TextSizes.</summary>
+    public int TextSize { get; set; } = 100;
+
+    /// <summary>Stored as text ("Wide"), not a number, like Theme.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<PageMargins>))]
+    public PageMargins Margins { get; set; } = PageMargins.Normal;
+
     public double WindowWidth { get; set; } = 1200;
     public double WindowHeight { get; set; } = 800;
     public bool WindowMaximized { get; set; }

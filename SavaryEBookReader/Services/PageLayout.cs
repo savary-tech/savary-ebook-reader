@@ -2,7 +2,14 @@
 
 namespace SavaryEBookReader.Services;
 
-/// <summary>Which way to move within the current chapter.</summary>
+/// <summary>Page margins. Saved by name in settings.json.</summary>
+public enum PageMargins
+{
+    Narrow,
+    Normal,
+    Wide
+}
+
 public enum PageMove
 {
     Next,    // one page forward
@@ -11,7 +18,8 @@ public enum PageMove
     Last,    // last page of the chapter
     Anchor,  // the page holding the #anchor in the URL (or the first page if none)
     Snap,     // stay on the current page, re-aligned (after a resize or font change)
-    Restore  // a saved spot: the page at a given fraction of the chapter (0.0 - 1.0)
+    Restore,  // a saved spot: the page at a given fraction of the chapter (0.0 - 1.0)
+    Keep     // the page holding the spot RememberPlaceScript saved (after a style change)
 }
 
 /// <summary>
@@ -32,8 +40,13 @@ public sealed record PageState(int Page, int Pages, bool Moved);
 /// </summary>
 public static class PageLayout
 {
-    /// <summary>Space between the text and the left/right window edges.</summary>
-    private const int SideMargin = 48;
+    /// <summary>Page margins in pixels.</summary>
+    public static int SideMarginFor(PageMargins margins) => margins switch
+    {
+        PageMargins.Narrow => 24,
+        PageMargins.Wide => 96,
+        _ => 48
+    };
 
     /// <summary>Space above and below the text.</summary>
     private const int TopBottomMargin = 40;
@@ -41,60 +54,70 @@ public static class PageLayout
     /// <summary>Windows narrower than this show one page instead of two.</summary>
     private const int SinglePageBelow = 900;
 
+
     /// <summary>
     /// The layout CSS. Appended after the theme CSS by ThemeManager.
     /// spineColor = color of the soft shadow down the middle of the spread.
+    /// margins = how much space around the text.
     /// </summary>
-    public static string Css(string spineColor) => $$"""
-        html {
-            height: 100vh !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            overflow: hidden !important;
-        }
+    public static string Css(string spineColor, PageMargins margins = PageMargins.Normal)
+    {
+        int side = SideMarginFor(margins);
 
-        body {
-            height: 100vh !important;
-            width: auto !important;
-            max-width: none !important;
-            margin: 0 !important;
-            padding: {{TopBottomMargin}}px {{SideMargin}}px !important;
-            box-sizing: border-box !important;
-
-            column-count: 2 !important;
-            column-gap: {{SideMargin * 2}}px !important;
-            column-fill: auto !important;
-
-            background: transparent !important;
-            line-height: 1.6;
-        }
-
-        /* Pictures must fit inside one column and one page. */
-        img, svg, video {
-            max-width: 100% !important;
-            max-height: calc(100vh - {{TopBottomMargin * 2}}px) !important;
-            object-fit: contain;
-            break-inside: avoid;
-        }
-
-        /* Don't leave a heading alone at the bottom of a column. */
-        h1, h2, h3, h4, h5, h6 { break-after: avoid; }
-
-        /* Narrow window: one page at a time. */
-        @media (max-width: {{SinglePageBelow}}px) {
-            body { column-count: 1 !important; }
-        }
-
-        /* Wide window: soft shadow down the middle, like a book's fold.
-           "fixed" keeps it in the middle of the window while pages scroll. */
-        @media (min-width: {{SinglePageBelow + 1}}px) {
+        // The gap between the two pages is always 2 x the side margin.
+        // That's what makes one column + one gap exactly half the window,
+        // so turning by one window width always lands on a full new spread.
+        return $$"""
             html {
-                background-image: linear-gradient(to right,
-                    transparent 47%, {{spineColor}} 50%, transparent 53%) !important;
-                background-attachment: fixed !important;
+                height: 100vh !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                overflow: hidden !important;
             }
-        }
-        """;
+
+            body {
+                height: 100vh !important;
+                width: auto !important;
+                max-width: none !important;
+                margin: 0 !important;
+                padding: {{TopBottomMargin}}px {{side}}px !important;
+                box-sizing: border-box !important;
+
+                column-count: 2 !important;
+                column-gap: {{side * 2}}px !important;
+                column-fill: auto !important;
+
+                background: transparent !important;
+                line-height: 1.6;
+            }
+
+            /* Pictures must fit inside one column and one page. */
+            img, svg, video {
+                max-width: 100% !important;
+                max-height: calc(100vh - {{TopBottomMargin * 2}}px) !important;
+                object-fit: contain;
+                break-inside: avoid;
+            }
+
+            /* Don't leave a heading alone at the bottom of a column. */
+            h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+
+            /* Narrow window: one page at a time. */
+            @media (max-width: {{SinglePageBelow}}px) {
+                body { column-count: 1 !important; }
+            }
+
+            /* Wide window: soft shadow down the middle, like a book's fold.
+               "fixed" keeps it in the middle of the window while pages scroll. */
+            @media (min-width: {{SinglePageBelow + 1}}px) {
+                html {
+                    background-image: linear-gradient(to right,
+                        transparent 47%, {{spineColor}} 50%, transparent 53%) !important;
+                    background-attachment: fixed !important;
+                }
+            }
+            """;
+    }
 
     /// <summary>
     /// Runs once per page load. Turns justified text into left-aligned text,
@@ -148,6 +171,45 @@ public static class PageLayout
         })();
         """;
 
+    /// <summary>
+    /// Run BEFORE changing text size, margins, font or theme. Remembers the
+    /// first letter on the current spread, so MoveScript(PageMove.Keep) can
+    /// find the page it lands on after the text has reflowed.
+    /// </summary>
+    public const string RememberPlaceScript = """
+        (function () {
+            var body = document.body;
+            if (!body) return false;
+
+            // Where the text starts: inside the body's padding (the margins).
+            var cs = getComputedStyle(body);
+            var left = parseFloat(cs.paddingLeft) || 0;
+            var top = parseFloat(cs.paddingTop) || 0;
+            var w = document.documentElement.clientWidth;
+            var h = document.documentElement.clientHeight;
+
+            window.__savaryPlace = null;
+
+            // Walk down the left page, then the right page, until we hit text.
+            // (The top line might be empty space above a heading.)
+            var xs = [left + 4, w / 2 + left + 4];
+            for (var i = 0; i < xs.length; i++) {
+                for (var y = top + 4; y < h - 4; y += 12) {
+                    var r = document.caretRangeFromPoint(xs[i], y);
+                    if (r && r.startContainer.nodeType === 3 && body.contains(r.startContainer)) {
+                        // Stretch the empty caret over one letter, so it has a position on screen.
+                        var node = r.startContainer;
+                        if (r.startOffset < node.length) r.setEnd(node, r.startOffset + 1);
+                        else if (r.startOffset > 0) r.setStart(node, r.startOffset - 1);
+
+                        window.__savaryPlace = r;
+                        return true;
+                    }
+                }
+            }
+            return false; // e.g. a page that's only a picture
+        })()
+        """;
 
     /// <summary>
     /// Script that moves within the chapter and reports where we ended up,
@@ -199,13 +261,21 @@ public static class PageLayout
                 else if (mode === 'last') target = pages - 1;
                 else if (mode === 'restore') target = Math.min(pages - 1, Math.round(progress * pages));
                 else if (mode === 'anchor') {
-                    var id = decodeURIComponent(location.hash.slice(1));
-                    var el = id ? document.getElementById(id) : null;
-                    target = el
-                        ? Math.floor((el.getBoundingClientRect().left + root.scrollLeft + 2) / w)
-                        : 0;
+                var id = decodeURIComponent(location.hash.slice(1));
+                var el = id ? document.getElementById(id) : null;
+                target = el
+                    ? Math.floor((el.getBoundingClientRect().left + root.scrollLeft + 2) / w)
+                    : 0;
                 }
-                // 'snap': target stays = current
+                else if (mode === 'keep') {
+                // The letter RememberPlaceScript saved: which page is it on now?
+                var place = window.__savaryPlace;
+                var rect = place ? place.getClientRects()[0] : null;
+                if (rect)
+                    target = Math.floor((rect.left + root.scrollLeft + 2) / w);
+                window.__savaryPlace = null; // use it once
+                }
+                // 'snap' (and 'keep' with nothing saved): target stays = current
 
                 if (target < 0 || target >= pages) target = current;
 
@@ -220,8 +290,7 @@ public static class PageLayout
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>
-    /// Reads the JSON that MoveScript returns. Null if the page
-    /// wasn't ready (e.g. mid-navigation).
+    /// Reads the JSON that MoveScript returns. Null if the page wasn't ready (e.g. mid-navigation).
     /// </summary>
     public static PageState? ParseState(string json)
     {
