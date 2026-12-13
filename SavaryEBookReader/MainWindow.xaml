@@ -236,7 +236,7 @@
                                  Tag="{StaticResource MoonIcon}"
                                  ToolTip="Dark"
                                  Checked="ThemeButton_Checked"/>
-                    RadioButton x:Name="PaperThemeButton"
+                    <RadioButton x:Name="PaperThemeButton"
                                  GroupName="Theme"
                                  Style="{StaticResource ThemeToggle}"
                                  Tag="{StaticResource GlassesIcon}"

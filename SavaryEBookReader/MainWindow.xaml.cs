@@ -149,8 +149,7 @@ public partial class MainWindow : Window
 
         CoreWebView2 core = Viewer.CoreWebView2;
 
-        // Scripts are ON so our wheel listener can run, but the book's own
-        // scripts are still blocked by the Content-Security-Policy header
+        // Scripts are ON so our wheel listener can run, but the book's own. scripts are still blocked by the Content-Security-Policy header
         // that BookServer adds to every file.
         core.Settings.IsScriptEnabled = true;
         core.Settings.IsWebMessageEnabled = true;
