@@ -42,6 +42,18 @@
             M15,15 L21,21
         </Geometry>
 
+        <!-- Bookmark Ribbon -->
+        <Geometry x:Key="BookmarkIcon">
+            M6,3 L18,3 L18,21 L12,16 L6,21 Z
+        </Geometry>
+
+        <!-- Delete: a trash can symbol -->
+        <Geometry x:Key="TrashIcon">
+            M4,7 L20,7
+            M9,7 L9,4 L15,4 L15,7
+            M6,7 L7,20 L17,20 L18,7
+        </Geometry>
+
         <!-- ================================================================
              Toolbar buttons (Open, Previous, Next)
              Flat, no border; brown highlight on hover; faded when disabled.
@@ -303,6 +315,151 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <!-- ================================================================
+             Bookmark button (toolbar). A ToggleButton: checked = the page
+             you're on has a bookmark. Outline normally, filled gold when checked.
+             ================================================================ -->
+        <Style x:Key="BookmarkToggle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{DynamicResource ChromeForegroundBrush}"/>
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Margin" Value="1,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="4">
+                            <Path x:Name="Ribbon"
+                                  Data="{StaticResource BookmarkIcon}"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  Fill="Transparent"
+                                  StrokeThickness="1.6"
+                                  StrokeLineJoin="Round"
+                                  Stretch="Uniform"
+                                  Width="13" Height="16"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ChromeHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Ribbon" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+                                <Setter TargetName="Ribbon" Property="Fill" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ================================================================
+             Highlight color dot (in the color bar above a selection).
+             The color comes from Background.
+             ================================================================ -->
+        <Style x:Key="ColorSwatchButton" TargetType="Button">
+            <Setter Property="Width" Value="26"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <Ellipse x:Name="Dot"
+                                     Width="18" Height="18"
+                                     Fill="{TemplateBinding Background}"
+                                     Stroke="{DynamicResource DividerBrush}"
+                                     StrokeThickness="1"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Dot" Property="Width" Value="22"/>
+                                <Setter TargetName="Dot" Property="Height" Value="22"/>
+                                <Setter TargetName="Dot" Property="Stroke" Value="{DynamicResource PanelForegroundBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ================================================================
+             Small icon button on a panel-colored background (the trash can
+             in the color bar). Icon from Tag, panel colors.
+             ================================================================ -->
+        <Style x:Key="PanelIconButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource PanelForegroundBrush}"/>
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="4">
+                            <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Stretch="Uniform"
+                                  Width="14" Height="14"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PanelHoverBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ================================================================
+             The × on a row in the Notes tab. Hidden until the mouse is
+             over that row, so the list stays clean.
+             ================================================================ -->
+        <Style x:Key="RowDeleteButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource PanelForegroundBrush}"/>
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Visibility" Value="Hidden"/>
+            <Setter Property="ToolTip" Value="Delete"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="11">
+                            <TextBlock Text="×"
+                                       FontSize="15"
+                                       Opacity="0.7"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Margin="0,-2,0,0"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PanelSelectedBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <!-- Show the × while the mouse is anywhere on its row -->
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
     </Application.Resources>

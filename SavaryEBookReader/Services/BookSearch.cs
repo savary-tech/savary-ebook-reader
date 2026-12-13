@@ -181,7 +181,7 @@ public static partial class BookSearch
     /// The chapter's own table-of-contents entry, or the last one before it
     /// (a long chapter may be split over several files), or "Section N".
     /// </summary>
-    private static string ChapterName(EpubBook book, int spine)
+    public static string ChapterName(EpubBook book, int spine)
     {
         TocEntry? exact = book.Toc.FirstOrDefault(t => t.SpineIndex == spine);
         if (exact is not null)

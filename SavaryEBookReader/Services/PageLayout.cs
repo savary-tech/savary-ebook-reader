@@ -1,4 +1,6 @@
 ﻿using System.Text.Json;
+using System.Text;
+using SavaryEBookReader.Models;
 
 namespace SavaryEBookReader.Services;
 
@@ -107,6 +109,9 @@ public static class PageLayout
                 background-color: rgba(212, 168, 60, 0.55);
             }
 
+            /* Saved highlights, one group per color (see HighlightCss). */
+            {{HighlightCss()}}
+
             /* Narrow window: one page at a time. */
             @media (max-width: {{SinglePageBelow}}px) {
                 body { column-count: 1 !important; }
@@ -122,6 +127,22 @@ public static class PageLayout
                 }
             }
             """;
+    }
+
+    /// <summary>
+    /// One ::highlight rule per color, from HighlightColors, at 45% opacity
+    /// so the text stays readable on every theme.
+    /// </summary>
+    private static string HighlightCss()
+    {
+        var css = new StringBuilder();
+        foreach (HighlightColor color in HighlightColors.All)
+        {
+            var (r, g, b) = HighlightColors.Rgb(color);
+            string name = color.ToString().ToLowerInvariant();
+            css.AppendLine($"::highlight(savary-hl-{name}) {{ background-color: rgba({r}, {g}, {b}, 0.45); }}");
+        }
+        return css.ToString();
     }
 
     /// <summary>
@@ -301,7 +322,9 @@ public static class PageLayout
                 range.setEnd(e.node, e.offset);
 
                 // Color it (::highlight(savary-search) in the layout CSS)...
-                CSS.highlights.set('savary-search', new Highlight(range));
+                var found = new Highlight(range);
+                found.priority = 1; // drawn above saved highlights (priority 0)
+                CSS.highlights.set('savary-search', found);
                 // ...and let MoveScript('keep') turn to its page.
                 window.__savaryPlace = range.cloneRange();
                 return true;
@@ -315,6 +338,278 @@ public static class PageLayout
             if (window.CSS && CSS.highlights) CSS.highlights.delete('savary-search');
         })()
         """;
+    // =====================================================================
+    //  Bookmarks and highlights
+    // =====================================================================
+
+    /// <summary>
+    /// Shared JavaScript for converting between "this text node, this offset"
+    /// and "character N of the chapter's text" (counted like BookSearch:
+    /// all text in &lt;body&gt;, in order, skipping scripts and styles).
+    /// Pasted inside each script below, so each one is self-contained.
+    /// </summary>
+    private const string TextHelpers = """
+        function __sTextMap() {
+            var nodes = [], starts = [], total = 0;
+            var body = document.body;
+            if (!body) return { nodes: nodes, starts: starts, total: 0 };
+            var walker = document.createTreeWalker(body,
+                NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION);
+            for (var n = walker.nextNode(); n; n = walker.nextNode()) {
+                var p = n.parentNode ? n.parentNode.localName : '';
+                if (p === 'script' || p === 'style') continue;
+                nodes.push(n);
+                starts.push(total);
+                total += n.data.length;
+            }
+            return { nodes: nodes, starts: starts, total: total };
+        }
+
+        // A point in the page (node + offset) -> character number in the chapter.
+        // The point may be between elements (e.g. after a triple-click), so count
+        // the text of every node that comes before it.
+        function __sToOffset(map, node, offset) {
+            var r = document.createRange();
+            r.setStart(document.body, 0);
+            try { r.setEnd(node, offset); } catch (e) { return -1; }
+            var count = 0;
+            for (var i = 0; i < map.nodes.length; i++) {
+                var n = map.nodes[i];
+                if (n === node) return count + offset;
+                if (!r.intersectsNode(n)) return count; // past the point
+                count += n.data.length;
+            }
+            return count;
+        }
+
+        // Character numbers start..end -> a Range on the page (null if out of range).
+        function __sRange(map, start, end) {
+            function locate(pos, isEnd) {
+                for (var i = 0; i < map.nodes.length; i++) {
+                    var s = map.starts[i], e = s + map.nodes[i].data.length;
+                    if (isEnd ? (pos > s && pos <= e) : (pos >= s && pos < e))
+                        return { node: map.nodes[i], offset: pos - s };
+                }
+                return null;
+            }
+            if (!(end > start)) return null;
+            var a = locate(start, false), b = locate(end, true);
+            if (!a || !b) return null;
+            var r = document.createRange();
+            r.setStart(a.node, a.offset);
+            r.setEnd(b.node, b.offset);
+            return r;
+        }
+        """;
+
+    /// <summary>
+    /// Runs once per page load (with InputScript). Tells the app, as JSON:
+    ///   {type:'dismiss'}    a click anywhere (closes the color bar)
+    ///   {type:'selection'}  text was selected: where it is, what it says
+    ///   {type:'highlight'}  a saved highlight was clicked: which one
+    /// left/top/bottom = where on screen, so the app can place its color bar.
+    /// </summary>
+    public const string NotesInputScript = $$"""
+        (function () {
+            if (window.__savaryNotes || !window.chrome || !window.chrome.webview) return;
+            window.__savaryNotes = true;
+
+            {{TextHelpers}}
+
+            function post(obj) { window.chrome.webview.postMessage(JSON.stringify(obj)); }
+
+            document.addEventListener('mousedown', function (e) {
+                if (e.button === 0) post({ type: 'dismiss' });
+            });
+
+            document.addEventListener('mouseup', function (e) {
+                if (e.button !== 0) return;
+                var x = e.clientX, y = e.clientY;
+
+                // The selection is only final once mouseup has finished: wait a tick.
+                setTimeout(function () {
+                    var body = document.body;
+                    if (!body) return;
+                    var map = __sTextMap();
+
+                    // ---- 1. Text selected: offer to highlight it ----
+                    var sel = window.getSelection();
+                    if (sel && sel.rangeCount && !sel.isCollapsed) {
+                        var r = sel.getRangeAt(0);
+                        if (!body.contains(r.commonAncestorContainer)) return;
+                        var start = __sToOffset(map, r.startContainer, r.startOffset);
+                        var end = __sToOffset(map, r.endContainer, r.endOffset);
+                        if (start < 0 || end <= start) return;
+                        var rects = r.getClientRects();
+                        if (!rects.length) return;
+                        var first = rects[0], last = rects[rects.length - 1];
+                        post({ type: 'selection', start: start, end: end, text: r.toString(),
+                               left: first.left, top: first.top, bottom: last.bottom });
+                        return;
+                    }
+
+                    // ---- 2. Clicked a saved highlight: offer to change or remove it ----
+                    var list = window.__savaryHighlights || [];
+                    for (var i = 0; i < list.length; i++) {
+                        var hr = __sRange(map, list[i].start, list[i].end);
+                        if (!hr) continue;
+                        var hrects = hr.getClientRects();
+                        for (var k = 0; k < hrects.length; k++) {
+                            var b = hrects[k];
+                            if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) {
+                                post({ type: 'highlight', id: list[i].id,
+                                       left: b.left, top: b.top, bottom: b.bottom });
+                                return;
+                            }
+                        }
+                    }
+                }, 0);
+            });
+        })();
+        """;
+
+    /// <summary>
+    /// Draws this chapter's saved highlights (replacing any drawn before)
+    /// and remembers them for the click check in NotesInputScript.
+    /// </summary>
+    public static string ShowHighlightsScript(IEnumerable<Highlight> highlights)
+    {
+        string listJs = JsonSerializer.Serialize(highlights.Select(h => new
+        {
+            id = h.Id.ToString(),
+            start = h.Start,
+            end = h.End,
+            color = h.Color.ToString().ToLowerInvariant()
+        }));
+
+        return $$"""
+            (function (list) {
+                {{TextHelpers}}
+
+                window.__savaryHighlights = list;
+                if (!window.CSS || !CSS.highlights || !window.Highlight) return 0;
+
+                var colors = ['gold', 'green', 'blue', 'pink'];
+                var groups = {};
+                for (var c = 0; c < colors.length; c++) {
+                    CSS.highlights.delete('savary-hl-' + colors[c]);
+                    groups[colors[c]] = new Highlight();
+                }
+
+                var map = __sTextMap();
+                var shown = 0;
+                for (var i = 0; i < list.length; i++) {
+                    var r = __sRange(map, list[i].start, list[i].end);
+                    var group = groups[list[i].color];
+                    if (r && group) { group.add(r); shown++; }
+                }
+
+                for (var c2 = 0; c2 < colors.length; c2++) {
+                    if (groups[colors[c2]].size)
+                        CSS.highlights.set('savary-hl-' + colors[c2], groups[colors[c2]]);
+                }
+                return shown;
+            })({{listJs}})
+            """;
+    }
+
+    /// <summary>
+    /// Where a new bookmark goes: the first letter on the current spread
+    /// (found by RememberPlaceScript), as a character number, plus the text
+    /// that follows it for the Notes tab. Returns {start, text} or null.
+    /// </summary>
+    public const string CurrentPlaceScript = RememberPlaceScript + ";\n" + $$"""
+        (function () {
+            {{TextHelpers}}
+
+            var r = window.__savaryPlace;
+            window.__savaryPlace = null;
+            if (!r) return null;
+
+            var map = __sTextMap();
+            var start = __sToOffset(map, r.startContainer, r.startOffset);
+            if (start < 0) return null;
+
+            var all = '';
+            for (var i = 0; i < map.nodes.length; i++) all += map.nodes[i].data;
+            return { start: start, text: all.substr(start, 200) };
+        })()
+        """;
+
+    /// <summary>
+    /// Which page each character number is on now: {"2310": 4, ...}.
+    /// Used to tell whether the current page has a bookmark.
+    /// </summary>
+    public static string OffsetPagesScript(IEnumerable<int> offsets)
+    {
+        string offsetsJs = JsonSerializer.Serialize(offsets);
+
+        return $$"""
+            (function (offsets) {
+                {{TextHelpers}}
+
+                var root = document.scrollingElement || document.documentElement;
+                var w = document.documentElement.clientWidth || 1;
+                var map = __sTextMap();
+                var pages = {};
+                for (var i = 0; i < offsets.length; i++) {
+                    var r = __sRange(map, offsets[i], offsets[i] + 1);
+                    var rect = r ? r.getClientRects()[0] : null;
+                    if (rect)
+                        pages[offsets[i]] = Math.floor((rect.left + root.scrollLeft + 2) / w);
+                }
+                return pages;
+            })({{offsetsJs}})
+            """;
+    }
+
+    /// <summary>
+    /// Saves characters start..end as the place for MoveScript(PageMove.Keep)
+    /// to turn to (jumping to a bookmark or highlight). Returns true if found.
+    /// </summary>
+    public static string GoToOffsetScript(int start, int end)
+    {
+        int safeEnd = Math.Max(end, start + 1);
+
+        return $$"""
+            (function (start, end) {
+                {{TextHelpers}}
+
+                var r = __sRange(__sTextMap(), start, end);
+                window.__savaryPlace = r;
+                return !!r;
+            })({{start}}, {{safeEnd}})
+            """;
+    }
+
+    // ---- Reading what the page sends back ----------------------------------
+
+    /// <summary>A message from NotesInputScript (selection, highlight click, dismiss).</summary>
+    public sealed record PageMessage(
+        string Type, int Start, int End, string? Text, string? Id,
+        double Left, double Top, double Bottom);
+
+    /// <summary>The result of CurrentPlaceScript.</summary>
+    public sealed record PagePlace(int Start, string Text);
+
+    public static PageMessage? ParseMessage(string json) => TryParse<PageMessage>(json);
+
+    public static PagePlace? ParsePlace(string json) => TryParse<PagePlace>(json);
+
+    public static Dictionary<int, int> ParseOffsetPages(string json) =>
+        TryParse<Dictionary<int, int>>(json) ?? new();
+
+    private static T? TryParse<T>(string json) where T : class
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Script that moves within the chapter and reports where we ended up,

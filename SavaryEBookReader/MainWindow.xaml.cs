@@ -106,6 +106,7 @@ public partial class MainWindow : Window
 
         // Side panel starts on Contents. (Set here, not in XAML: the tab's Checked handler needs both panels to exist already.)
         ContentsTab.IsChecked = true;
+        InitAnnotationsUi();
 
         // Fill the font menu and highlight the current choice.
         FontList.ItemsSource = ThemeManager.Fonts;
@@ -327,7 +328,9 @@ public partial class MainWindow : Window
     {
         string script = ThemeManager.PageStyleScript();
         if (prepare)
-            script += "\n" + PageLayout.PrepareScript + "\n" + PageLayout.InputScript;
+            script += "\n" + PageLayout.PrepareScript
+                    + "\n" + PageLayout.InputScript
+                    + "\n" + PageLayout.NotesInputScript;
 
         return RunScriptAsync(script);
     }
@@ -351,6 +354,7 @@ public partial class MainWindow : Window
             UpdateNavigationUi();
             SaveReadingPosition();
             await SyncTocSelectionAsync();
+            await OnPageMovedForNotesAsync();
         }
         return state;
     }
@@ -391,6 +395,8 @@ public partial class MainWindow : Window
             await GoNextAsync();
         else if (message == "prev")
             await GoPrevAsync();
+        else if (message.StartsWith('{') && PageLayout.ParseMessage(message) is { } notesMessage)
+            HandleNotesMessage(notesMessage); // selection / highlight click / dismiss
     }
 
     // =====================================================================
@@ -562,11 +568,11 @@ public partial class MainWindow : Window
 
     private void PanelTab_Checked(object sender, RoutedEventArgs e)
     {
-        bool search = sender == SearchTab;
-        TocList.Visibility = search ? Visibility.Collapsed : Visibility.Visible;
-        SearchPanel.Visibility = search ? Visibility.Visible : Visibility.Collapsed;
+        TocList.Visibility = sender == ContentsTab ? Visibility.Visible : Visibility.Collapsed;
+        SearchPanel.Visibility = sender == SearchTab ? Visibility.Visible : Visibility.Collapsed;
+        NotesPanel.Visibility = sender == NotesTab ? Visibility.Visible : Visibility.Collapsed;
 
-        if (search)
+        if (sender == SearchTab)
             FocusSearchBox();
     }
 
@@ -826,6 +832,10 @@ public partial class MainWindow : Window
         TocList.ItemsSource = book.Toc;
         ResetSearch();
 
+        // This book's bookmarks and highlights.
+        if (_bookPath is not null)
+            LoadNotes(_bookPath);
+
         GoToSpine(Math.Clamp(spineIndex, 0, book.Spine.Count - 1));
     }
 
@@ -884,9 +894,26 @@ public partial class MainWindow : Window
         if (_book is null)
             return;
 
-        // Let the table of contents, the search box and results, and the menus
+        // Ctrl+B: bookmark this page (or remove its bookmark).
+        if (e.Key == Key.B && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            await ToggleBookmarkAsync();
+            return;
+        }
+
+        // Escape closes the highlight color bar.
+        if (e.Key == Key.Escape && HighlightPopup.IsOpen)
+        {
+            e.Handled = true;
+            CloseHighlightBar();
+            return;
+        }
+
+        // Let the table of contents, the search and notes panels, and the menus
         // use the arrow keys (and Home/End) themselves.
         if (TocList.IsKeyboardFocusWithin || SearchPanel.IsKeyboardFocusWithin
+            || NotesPanel.IsKeyboardFocusWithin
             || FontPopup.IsOpen || RecentPopup.IsOpen)
             return;
 
@@ -965,6 +992,13 @@ public partial class MainWindow : Window
 
         if (index >= 0)
             _spineIndex = index;
+
+        // Draw this chapter's saved highlights.
+        await ShowChapterHighlightsAsync();
+
+        // A bookmark or highlight in this chapter was clicked in the Notes tab.
+        if (await TryFinishPendingGoToAsync())
+            return;
 
         if (_openAtEnd)
         {
