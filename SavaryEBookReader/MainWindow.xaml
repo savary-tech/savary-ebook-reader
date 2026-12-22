@@ -21,7 +21,7 @@
                 Padding="8,6">
             <DockPanel>
 
-                <!-- Right side: font menu | theme switcher | bookmark -->
+                <!-- Right side: font menu, bookmark, search | theme switcher -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
 
                     <!-- Font button: opens the popup below -->
@@ -221,6 +221,20 @@
                         </Border>
                     </Popup>
 
+                    <!-- Bookmark: filled gold when the page you're on is bookmarked -->
+                    <ToggleButton x:Name="BookmarkButton"
+                                  Style="{StaticResource BookmarkToggle}"
+                                  ToolTip="Bookmark (Ctrl+B)"
+                                  IsEnabled="False"
+                                  Click="BookmarkButton_Click"/>
+
+                    <!-- Search: opens the side panel on the Search tab -->
+                    <Button x:Name="SearchButton"
+                            Style="{StaticResource ChromeIconButton}"
+                            Tag="{StaticResource SearchIcon}"
+                            ToolTip="Search (Ctrl+F)"
+                            Click="SearchButton_Click"/>
+
                     <Border Width="1" Margin="6,4" Background="{DynamicResource ChromeHoverBrush}"/>
 
                     <RadioButton x:Name="LightThemeButton"
@@ -242,19 +256,18 @@
                                  Tag="{StaticResource GlassesIcon}"
                                  ToolTip="Paper (easy on the eyes)"
                                  Checked="ThemeButton_Checked"/>
+                </StackPanel>
+
+                <!-- Left side: side panel toggle | file and navigation -->
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="PanelButton"
+                            Style="{StaticResource ChromeIconButton}"
+                            Tag="{StaticResource PanelIcon}"
+                            ToolTip="Hide side panel"
+                            Click="PanelButton_Click"/>
 
                     <Border Width="1" Margin="6,4" Background="{DynamicResource ChromeHoverBrush}"/>
 
-                    <!-- Bookmark: filled gold when the page you're on is bookmarked -->
-                    <ToggleButton x:Name="BookmarkButton"
-                                  Style="{StaticResource BookmarkToggle}"
-                                  ToolTip="Bookmark (Ctrl+B)"
-                                  IsEnabled="False"
-                                  Click="BookmarkButton_Click"/>
-                </StackPanel>
-
-                <!-- Left side: file and navigation -->
-                <StackPanel Orientation="Horizontal">
                     <Button x:Name="OpenButton"
                             Style="{StaticResource ChromeButton}"
                             Content="Open…"
@@ -371,13 +384,13 @@
              ============================================================ -->
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260" MinWidth="160"/>
-                <ColumnDefinition Width="4"/>
+                <ColumnDefinition x:Name="SidePanelColumn" Width="260" MinWidth="160"/>
+                <ColumnDefinition x:Name="SplitterColumn" Width="4"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
             <!-- ===== Side panel ===== -->
-            <DockPanel Grid.Column="0" Background="{DynamicResource PanelBackgroundBrush}">
+            <DockPanel x:Name="SidePanel" Grid.Column="0" Background="{DynamicResource PanelBackgroundBrush}">
 
                 <!-- Tabs. Which one starts selected is set in code
                      (MainWindow constructor), once both panels exist. -->
@@ -541,9 +554,11 @@
                 </Grid>
             </DockPanel>
 
-            <GridSplitter Grid.Column="1"
+            <GridSplitter x:Name="SidePanelSplitter"
+                          Grid.Column="1"
                           HorizontalAlignment="Stretch"
-                          Background="{DynamicResource DividerBrush}"/>
+                          Background="{DynamicResource DividerBrush}"
+                          DragCompleted="SidePanelSplitter_DragCompleted"/>
 
             <wv2:WebView2 x:Name="Viewer" Grid.Column="2"/>
             <!-- Color bar shown above selected text, or above a clicked highlight.
@@ -585,6 +600,20 @@
                         </StackPanel>
                     </StackPanel>
                 </Border>
+            </Popup>
+
+            <!-- Hint popup for the search feature -->
+            <Popup x:Name="SearchHintPopup"
+                   PlacementTarget="{Binding ElementName=SearchBox}"
+                   Placement="Right"
+                   HorizontalOffset="6"
+                   VerticalOffset="-4"
+                   StaysOpen="True"
+                   AllowsTransparency="True"
+                   PopupAnimation="Fade"
+                   IsHitTestVisible="False">
+                <ContentControl Style="{StaticResource HintBubble}"
+                                Content="Looking for me? I'm in the side panel."/>
             </Popup>
         </Grid>
 

@@ -53,6 +53,11 @@
             M9,7 L9,4 L15,4 L15,7
             M6,7 L7,20 L17,20 L18,7
         </Geometry>
+        <!-- Toggle side panel -->
+        <Geometry x:Key="PanelIcon">
+            M3,4 L21,4 L21,20 L3,20 Z
+            M9,4 L9,20
+        </Geometry>
 
         <!-- ================================================================
              Toolbar buttons (Open, Previous, Next)
@@ -460,6 +465,43 @@
                     <Setter Property="Visibility" Value="Visible"/>
                 </DataTrigger>
             </Style.Triggers>
+        </Style>
+
+        <!-- Speech bubble that redirects the users to the search section on the side panel -->
+        <Style x:Key="HintBubble" TargetType="ContentControl">
+            <Setter Property="Foreground" Value="{DynamicResource ChromeBackgroundBrush}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContentControl">
+                        <Grid Margin="0,0,8,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.Effect>
+                                <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.35"/>
+                            </Grid.Effect>
+
+                            <!-- Pointer: a small triangle pointing left -->
+                            <Path Grid.Column="0"
+                                  Data="M8,0 L0,7 L8,14 Z"
+                                  Fill="{DynamicResource AccentBrush}"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,-1,0"/>
+
+                            <Border Grid.Column="1"
+                                    Background="{DynamicResource AccentBrush}"
+                                    CornerRadius="8"
+                                    Padding="12,8">
+                                <ContentPresenter/>
+                            </Border>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
     </Application.Resources>

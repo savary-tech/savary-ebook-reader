@@ -66,7 +66,7 @@ public partial class MainWindow : Window
     /// <summary>Cancels a running search when a new one starts.</summary>
     private CancellationTokenSource? _searchCts;
     /// <summary>The text the current results were found with (the box may have changed since).</summary>
- 
+
     private string? _searchQuery;
     /// <summary>
     /// Set when a search result is in another chapter: once that chapter loads, find and highlight this match and turn to its page.
@@ -107,6 +107,7 @@ public partial class MainWindow : Window
         // Side panel starts on Contents. (Set here, not in XAML: the tab's Checked handler needs both panels to exist already.)
         ContentsTab.IsChecked = true;
         InitAnnotationsUi();
+        InitSidePanelUi();
 
         // Fill the font menu and highlight the current choice.
         FontList.ItemsSource = ThemeManager.Fonts;
@@ -575,13 +576,6 @@ public partial class MainWindow : Window
             FocusSearchBox();
     }
 
-    /// <summary>Ctrl+F: show the Search tab and put the cursor in the box.</summary>
-    private void OpenSearch()
-    {
-        SearchTab.IsChecked = true; // does nothing if already on Search...
-        FocusSearchBox();           // ...so focus the box either way
-    }
-
     private void FocusSearchBox()
     {
         // The box may have only just become visible: wait until WPF has
@@ -882,11 +876,11 @@ public partial class MainWindow : Window
     /// </summary>
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        // Ctrl+F: jump to the search box, from anywhere (even the book page).
+        // Ctrl+F: jump to the search box, from anywhere and opens the side panel first if it's hidden.
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
             e.Handled = true;
-            OpenSearch();
+            await OpenSearchAsync();
             return;
         }
 
@@ -1032,18 +1026,25 @@ public partial class MainWindow : Window
             await MovePageAsync(PageMove.Anchor);
     }
 
+
     /// <summary>
     /// Resizing the window (or dragging the splitter) changes the page width,
     /// so pages need re-aligning. This fires many times per second while
     /// dragging, so wait until it's been still for 150 ms.
+    /// Showing or hiding the side panel asks for its place to be kept (_keepPlaceOnResize): turn to the page where the remembered letter
+    /// landed, not just the nearest page.
     /// </summary>
     private async void Viewer_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         int myTurn = ++_resizeCounter;
         await Task.Delay(150);
 
-        if (myTurn == _resizeCounter) // no newer resize since
-            await MovePageAsync(PageMove.Snap);
+        if (myTurn != _resizeCounter) // a newer resize came in: let that one handle it
+            return;
+
+        PageMove move = _keepPlaceOnResize ? PageMove.Keep : PageMove.Snap;
+        _keepPlaceOnResize = false;
+        await MovePageAsync(move);
     }
 
     private void UpdateNavigationUi()

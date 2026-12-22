@@ -26,11 +26,22 @@ public class AppSettings
     [JsonConverter(typeof(JsonStringEnumConverter<PageMargins>))]
     public PageMargins Margins { get; set; } = PageMargins.Normal;
 
+    /// <summary>Whether the side panel (Contents / Search / Notes) is showing.</summary>
+    public bool SidePanelOpen { get; set; } = true;
+
+    /// <summary>The side panel's width when open, as last dragged.</summary>
+    public double SidePanelWidth { get; set; } = 260;
+
+    /// <summary>
+    /// How many times the "Looking for me? I'm in the side panel." hint has been shown. It stops at 5: by then you know where search lives.
+    /// </summary>
+    public int SearchHintsShown { get; set; }
+
     public double WindowWidth { get; set; } = 1200;
     public double WindowHeight { get; set; } = 800;
     public bool WindowMaximized { get; set; }
 
-    /// <summary>Most recently opened first.</summary>
+
     public List<RecentBook> RecentBooks { get; set; } = new();
 }
 
